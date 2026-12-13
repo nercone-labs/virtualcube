@@ -33,23 +33,27 @@ fn os_release(key: &str) -> Option<String> {
 fn addresses() -> String {
     // getifaddrs: every IPv4 and global IPv6 address of interfaces other than loopback.
     let mut out = Vec::new();
-    // SAFETY: getifaddrs allocates a list that is freed below.
+    // SAFETY: getifaddrs fills `list` only when it succeeds; the list (null-terminated, with
+    // each ifa_addr null or pointing at a sockaddr of its sa_family) stays valid until
+    // freeifaddrs below. as_ref() turns each pointer into a reference only when it is not null.
     unsafe {
-        let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
-        if libc::getifaddrs(&mut list) != 0 {
+        let mut list = std::mem::MaybeUninit::<*mut libc::ifaddrs>::uninit();
+        if libc::getifaddrs(list.as_mut_ptr()) != 0 {
             return String::new();
         }
-        let mut cur = list;
-        while !cur.is_null() {
-            let ifa = &*cur;
-            if !ifa.ifa_addr.is_null() && ifa.ifa_flags & libc::IFF_LOOPBACK as u32 == 0 {
-                match (*ifa.ifa_addr).sa_family as i32 {
+        let list = list.assume_init();
+        let mut cur = list.cast_const();
+        while let Some(ifa) = cur.as_ref() {
+            if let Some(addr) = ifa.ifa_addr.cast_const().as_ref()
+                && ifa.ifa_flags & libc::IFF_LOOPBACK as u32 == 0
+            {
+                match addr.sa_family as i32 {
                     libc::AF_INET => {
-                        let a = &*(ifa.ifa_addr as *const libc::sockaddr_in);
+                        let a = &*(addr as *const libc::sockaddr).cast::<libc::sockaddr_in>();
                         out.push(std::net::Ipv4Addr::from(u32::from_be(a.sin_addr.s_addr)).to_string());
                     }
                     libc::AF_INET6 => {
-                        let a = &*(ifa.ifa_addr as *const libc::sockaddr_in6);
+                        let a = &*(addr as *const libc::sockaddr).cast::<libc::sockaddr_in6>();
                         let ip = std::net::Ipv6Addr::from(a.sin6_addr.s6_addr);
                         if ip.segments()[0] & 0xffc0 != 0xfe80 {
                             out.push(ip.to_string());
@@ -58,7 +62,7 @@ fn addresses() -> String {
                     _ => {}
                 }
             }
-            cur = ifa.ifa_next;
+            cur = ifa.ifa_next.cast_const();
         }
         libc::freeifaddrs(list);
     }
@@ -369,4 +373,16 @@ impl crate::service::Sessions for SessionServer {
 pub fn connect_service() -> io::Result<(Box<dyn io::Read + Send>, Box<dyn io::Write + Send>)> {
     let s = std::os::unix::net::UnixStream::connect(SESSION_SOCKET)?;
     Ok((Box::new(io::BufReader::new(s.try_clone()?)), Box::new(s)))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn addresses_are_addresses() {
+        let list = super::addresses();
+        for a in list.split(',').filter(|a| !a.is_empty()) {
+            assert!(a.parse::<std::net::IpAddr>().is_ok(), "{a}");
+            assert_ne!(a, "127.0.0.1");
+        }
+    }
 }
