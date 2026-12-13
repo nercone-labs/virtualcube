@@ -50,6 +50,10 @@ pub struct LaunchInputs<'a> {
     pub passt: bool,
     /// QEMU was built with seccomp, so `-sandbox` can confine it.
     pub sandbox: bool,
+    /// The `aio` mode for disks opened with O_DIRECT ([`crate::host::QemuFeatures::direct_aio`]).
+    pub direct_aio: &'static str,
+    /// The `-audiodev` driver ([`crate::host::QemuFeatures::audio_driver`]).
+    pub audio_driver: &'static str,
 }
 
 /// A program VirtualCUBE starts beside QEMU and waits for before it.
@@ -209,7 +213,7 @@ pub fn build(input: &LaunchInputs<'_>) -> Result<Launch, Error> {
         let discard = if disk.discard { "unmap" } else { "ignore" };
         blockdev(
             &mut a,
-            json!({"driver": if is_block { "host_device" } else { "file" }, "filename": path, "node-name": file, "aio": if direct { "io_uring" } else { "threads" },
+            json!({"driver": if is_block { "host_device" } else { "file" }, "filename": path, "node-name": file, "aio": if direct { input.direct_aio } else { "threads" },
                    "cache": {"direct": direct, "no-flush": no_flush}, "discard": discard, "read-only": disk.readonly}),
         );
         blockdev(
@@ -376,12 +380,13 @@ pub fn build(input: &LaunchInputs<'_>) -> Result<Launch, Error> {
 
     // Sound.
     if c.audio.enabled {
-        let backend = match c.audio.backend {
-            AudioBackend::PipeWire => "pipewire",
-            AudioBackend::PulseAudio => "pa",
-            AudioBackend::Alsa => "alsa",
-        };
-        opt(&mut a, "-audiodev", format!("{backend},id=snd0,out.name=VirtualCUBE {}", escape(&c.name)));
+        let driver = input.audio_driver;
+        if driver == "none" {
+            opt(&mut a, "-audiodev", "none,id=snd0".to_owned());
+        } else {
+            // out.name names the stream; only the PipeWire, PulseAudio and ALSA drivers have it.
+            opt(&mut a, "-audiodev", format!("{driver},id=snd0,out.name=VirtualCUBE {}", escape(&c.name)));
+        }
         if windows || c.os == GuestOs::Other {
             // Intel HD Audio has a driver in every Windows; hda-duplex adds a microphone.
             device(&mut a, json!({"driver": "ich9-intel-hda", "id": "hda", "bus": "pcie.0", "addr": "0x1b"}));
@@ -475,6 +480,8 @@ mod tests {
             tools_iso: Some("/usr/share/virtualcube/cube-guest-tools.iso".into()),
             passt: true,
             sandbox: true,
+            direct_aio: "io_uring",
+            audio_driver: "pipewire",
         })
         .unwrap()
     }
@@ -577,6 +584,8 @@ mod tests {
             tools_iso: None,
             passt: false,
             sandbox: false,
+            direct_aio: "threads",
+            audio_driver: "none",
         });
         assert!(matches!(err, Err(Error::Missing(_))));
     }

@@ -25,6 +25,10 @@ pub struct ConsoleView {
     drawn_generation: u64,
     bounds: Rc<Cell<Bounds<Pixels>>>,
     modifiers: Modifiers,
+    /// Keys pressed in the guest and not yet released, with the modifiers they were pressed
+    /// with: a platform can lose a key's release (X11 with an input method), so a key is also
+    /// released when a modifier it was pressed with is, or when the console loses focus.
+    held: Vec<(String, Modifiers)>,
     buttons: u8,
     last_resize: Option<(u32, u32, Instant)>,
     scale: f32,
@@ -59,6 +63,7 @@ impl ConsoleView {
             drawn_generation: 0,
             bounds: Rc::new(Cell::new(Bounds::default())),
             modifiers: Modifiers::default(),
+            held: Vec::new(),
             buttons: 0,
             last_resize: None,
             scale: 1.0,
@@ -117,13 +122,28 @@ impl ConsoleView {
         }
     }
 
+    /// Sends a key to the guest. `name` is gpui's key name, which may be the symbol Shift
+    /// typed (`_`); the guest gets the key that types it, and the keysym of what it types:
+    /// QEMU compares a letter's case with the Shift state and toggles Caps Lock when they differ.
     fn send_key(&self, name: &str, down: bool) {
+        log::trace!("key {name:?} down={down}");
         let Some(code) = keymap::evdev_from_name(name) else { return };
         if let Some(rfb) = self.machine.rfb.lock().as_ref() {
-            let _ = rfb.key(code, keysym_from_name(name), down);
+            let keysym = match name.chars().next() {
+                Some(c) if name.len() == 1 && c.is_ascii_alphabetic() => {
+                    (if self.modifiers.shift { c.to_ascii_uppercase() } else { c.to_ascii_lowercase() }) as u32
+                }
+                _ => keysym_from_name(name),
+            };
+            let _ = rfb.key(code, keysym, down);
         } else {
             self.machine.agent_input(&Message::Key { code, pressed: down });
         }
+    }
+
+    /// Whether `name` is a symbol typed with Shift, or a capital.
+    fn shifted(name: &str) -> bool {
+        keymap::unshifted(name) != name || (name.len() == 1 && name.chars().all(|c| c.is_ascii_uppercase()))
     }
 
     fn button_bit(button: MouseButton) -> u8 {
@@ -136,23 +156,60 @@ impl ConsoleView {
     }
 
     fn on_key_down(&mut self, ev: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        self.send_key(&ev.keystroke.key, true);
+        let key = ev.keystroke.key.as_str();
+        // Key events carry the modifiers too: a platform may not report a modifier change
+        // before the key it changes (X11 sends none to a window without keyboard focus). Some
+        // name a shifted key by its symbol and leave Shift out of its modifiers.
+        let mut modifiers = ev.keystroke.modifiers;
+        modifiers.shift |= Self::shifted(key);
+        self.sync_modifiers(modifiers);
+        let base = keymap::unshifted(key).to_ascii_lowercase();
+        if !self.held.iter().any(|(k, _)| *k == base) {
+            self.held.push((base, modifiers));
+        }
+        self.send_key(key, true);
         cx.stop_propagation();
     }
 
     fn on_key_up(&mut self, ev: &KeyUpEvent, _: &mut Window, cx: &mut Context<Self>) {
-        self.send_key(&ev.keystroke.key, false);
+        let key = ev.keystroke.key.as_str();
+        let base = keymap::unshifted(key).to_ascii_lowercase();
+        if let Some(i) = self.held.iter().position(|(k, _)| *k == base) {
+            self.held.remove(i);
+            self.send_key(key, false);
+        }
         cx.stop_propagation();
     }
 
     fn on_modifiers(&mut self, ev: &ModifiersChangedEvent, _: &mut Window, _: &mut Context<Self>) {
+        self.sync_modifiers(ev.modifiers);
+    }
+
+    /// Presses or releases the guest's modifier keys to match `modifiers`, first releasing
+    /// the keys pressed with a modifier that is now up.
+    fn sync_modifiers(&mut self, modifiers: Modifiers) {
+        let released = |m: &Modifiers| MOD_KEYS.iter().any(|(_, get)| get(m) && !get(&modifiers));
+        let stale: Vec<String> = self.held.iter().filter(|(_, m)| released(m)).map(|(k, _)| k.clone()).collect();
+        for key in stale {
+            self.held.retain(|(k, _)| *k != key);
+            self.send_key(&key, false);
+        }
         for (name, get) in MOD_KEYS {
-            let (was, is) = (get(&self.modifiers), get(&ev.modifiers));
+            let (was, is) = (get(&self.modifiers), get(&modifiers));
             if was != is {
                 self.send_key(name, is);
             }
         }
-        self.modifiers = ev.modifiers;
+        self.modifiers = modifiers;
+    }
+
+    /// Releases every key and modifier, so none stays down in the guest when the console
+    /// stops getting the keyboard.
+    fn release_all(&mut self) {
+        for (key, _) in std::mem::take(&mut self.held) {
+            self.send_key(&key, false);
+        }
+        self.sync_modifiers(Modifiers::default());
     }
 
     fn on_mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -219,6 +276,10 @@ impl Focusable for ConsoleView {
 impl Render for ConsoleView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.scale = window.scale_factor();
+        // A focus change redraws the window: let go of the keys when the console lost it.
+        if !self.focus.is_focused(window) && (!self.held.is_empty() || self.modifiers != Modifiers::default()) {
+            self.release_all();
+        }
         self.refresh_image(window, cx);
         self.maybe_resize();
         let bounds = self.bounds.clone();

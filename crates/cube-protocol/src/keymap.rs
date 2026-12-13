@@ -119,9 +119,38 @@ pub fn evdev_from_name(name: &str) -> Option<u16> {
         "esc" => "escape",
         "return" => "enter",
         "del" => "delete",
-        other => other,
+        other => unshifted(other),
     };
     KEYS.iter().find(|k| k.name.eq_ignore_ascii_case(name)).map(|k| k.evdev)
+}
+
+/// The key that types `symbol` with Shift on a US layout (`:` is typed with `;`), since some
+/// platforms name a key by the symbol it typed. Anything else is returned as it is.
+pub fn unshifted(symbol: &str) -> &str {
+    match symbol {
+        "~" => "`",
+        "!" => "1",
+        "@" => "2",
+        "#" => "3",
+        "$" => "4",
+        "%" => "5",
+        "^" => "6",
+        "&" => "7",
+        "*" => "8",
+        "(" => "9",
+        ")" => "0",
+        "_" => "-",
+        "+" => "=",
+        "{" => "[",
+        "}" => "]",
+        "|" => "\\",
+        ":" => ";",
+        "\"" => "'",
+        "<" => ",",
+        ">" => ".",
+        "?" => "/",
+        other => other,
+    }
 }
 
 /// The set-1 scan code of an evdev code: the low byte, and whether it has the 0xE0 prefix.
@@ -141,6 +170,9 @@ mod tests {
         assert_eq!(scancode_from_evdev(30), Some((0x1E, false)));
         assert_eq!(scancode_from_evdev(103), Some((0x48, true)));
         assert_eq!(evdev_from_name("nonsense"), None);
+        assert_eq!(evdev_from_name(":"), evdev_from_name(";"));
+        assert_eq!(evdev_from_name("B"), evdev_from_name("b"));
+        assert!(evdev_from_name("_").is_some());
     }
 
     #[test]

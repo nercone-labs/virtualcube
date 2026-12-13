@@ -101,6 +101,10 @@ pub struct QemuFeatures {
     /// passt as a netdev (QEMU 10.1 and later).
     pub netdev_passt: bool,
     pub virtio_sound: bool,
+    /// The block drivers' `aio=io_uring`, which is optional at build time.
+    pub aio_io_uring: bool,
+    /// The `-audiodev` drivers (pipewire, pa, alsa and the rest are optional at build time).
+    pub audio_drivers: Vec<String>,
 }
 
 impl QemuFeatures {
@@ -115,6 +119,8 @@ impl QemuFeatures {
         };
         let devices = run(&["-device", "help"]);
         let netdevs = run(&["-netdev", "help"]);
+        let aio = aio_modes(qemu);
+        let audio = run(&["-audiodev", "help"]);
         Self {
             // The help lists -sandbox even without seccomp; parsing it tells (-version exits
             // right after the options before it are parsed).
@@ -129,8 +135,63 @@ impl QemuFeatures {
             vfio_user: devices.contains("\"vfio-user-pci\""),
             netdev_passt: netdevs.lines().any(|l| l.trim() == "passt"),
             virtio_sound: devices.contains("\"virtio-sound-pci\""),
+            aio_io_uring: aio.iter().any(|m| m == "io_uring"),
+            // "Available audio drivers:", then one per line.
+            audio_drivers: audio.lines().skip(1).map(str::trim).filter(|l| !l.is_empty() && !l.contains(' ')).map(str::to_owned).collect(),
         }
     }
+
+    /// The `-audiodev` driver for `preferred`: that one when this QEMU has it, else the first
+    /// it has of PipeWire, PulseAudio and ALSA, else `none` (the guest still has a sound card,
+    /// whose output goes nowhere).
+    pub fn audio_driver(&self, preferred: crate::config::AudioBackend) -> &'static str {
+        use crate::config::AudioBackend;
+        let name = |b: AudioBackend| match b {
+            AudioBackend::PipeWire => "pipewire",
+            AudioBackend::PulseAudio => "pa",
+            AudioBackend::Alsa => "alsa",
+        };
+        [name(preferred), "pipewire", "pa", "alsa"].into_iter().find(|d| self.audio_drivers.iter().any(|have| have == d)).unwrap_or("none")
+    }
+
+    /// The fastest `aio` mode for disks opened with O_DIRECT. (`native` is not offered: the
+    /// QMP schema lists it even in builds without Linux AIO, so it cannot be probed this way.)
+    pub fn direct_aio(&self) -> &'static str {
+        if self.aio_io_uring { "io_uring" } else { "threads" }
+    }
+}
+
+/// The values of QAPI's BlockdevAioOptions in this QEMU's QMP schema, which leaves out
+/// io_uring when the build lacks it. The help output does not list them.
+fn aio_modes(qemu: &Path) -> Vec<String> {
+    use std::io::Write;
+    let child = std::process::Command::new(qemu)
+        .args(["-machine", "none", "-nodefaults", "-display", "none", "-S", "-qmp", "stdio"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    let Ok(mut child) = child else { return Vec::new() };
+    if let Some(mut stdin) = child.stdin.take() {
+        // QEMU quits after the last command, which closes stdout.
+        let _ = stdin.write_all(b"{\"execute\":\"qmp_capabilities\"}\n{\"execute\":\"query-qmp-schema\"}\n{\"execute\":\"quit\"}\n");
+    }
+    let Ok(output) = child.wait_with_output() else { return Vec::new() };
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter_map(|reply| reply.get("return")?.as_array().cloned())
+        .flatten()
+        .find(|entry| {
+            entry["meta-type"] == "enum"
+                && entry["members"].as_array().is_some_and(|m| m.iter().any(|v| v["name"] == "threads"))
+                && entry["members"].as_array().is_some_and(|m| m.iter().any(|v| v["name"] == "native" || v["name"] == "io_uring"))
+        })
+        .and_then(|entry| entry["members"].as_array().cloned())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|v| v["name"].as_str().map(str::to_owned))
+        .collect()
 }
 
 fn meminfo_kib(key: &str) -> Option<u64> {

@@ -35,7 +35,7 @@ parking_lot = "0.13"
 uuid = { version = "1", features = ["v4", "serde"] }
 dirs = "7"
 gpui = "0.3"
-gpui_platform = "0.3"
+gpui_platform = { version = "0.3", features = ["wayland", "x11"] }
 image = { version = "0.25", default-features = false }
 smallvec = "1"
 windows = "0.101"

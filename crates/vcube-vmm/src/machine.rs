@@ -203,6 +203,8 @@ impl Machine {
             tools_iso: install.tools_iso.clone(),
             passt: caps.passt.is_some() && caps.qemu_features.netdev_passt,
             sandbox: caps.qemu_features.sandbox,
+            direct_aio: caps.qemu_features.direct_aio(),
+            audio_driver: caps.qemu_features.audio_driver(c.audio.backend),
         })?;
         if let Some((template, store)) = &launch.vars
             && !store.exists()
@@ -217,7 +219,7 @@ impl Machine {
         let mut sidecars = Vec::new();
         for s in &launch.sidecars {
             let program = host::find_program(s.program).ok_or_else(|| StartError::Host(format!("{} is not installed", s.program)))?;
-            let mut child = Command::new(program).args(&s.args).stdin(Stdio::null()).spawn().map_err(io_err(s.name))?;
+            let mut child = tied(Command::new(program).args(&s.args).stdin(Stdio::null())).spawn().map_err(io_err(s.name))?;
             wait_for_socket(&s.socket, &mut child, Duration::from_secs(5))?;
             sidecars.push(child);
         }
@@ -242,7 +244,8 @@ impl Machine {
 
         let log = std::fs::File::create(&run.log).map_err(io_err("QEMU log"))?;
         log::info!("starting {}: {} {}", c.name, qemu_bin.display(), launch.args.join(" "));
-        let mut child = Command::new(&qemu_bin).args(&launch.args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(log).spawn().map_err(io_err("QEMU"))?;
+        let mut child =
+            tied(Command::new(&qemu_bin).args(&launch.args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(log)).spawn().map_err(io_err("QEMU"))?;
         let ready = wait_for_socket(&run.qmp, &mut child, Duration::from_secs(15));
         let qmp = match ready
             .map_err(|e| crate::qmp::QmpError::Io(std::io::Error::other(e.to_string())))
@@ -645,6 +648,28 @@ impl Machine {
 impl Drop for Machine {
     fn drop(&mut self) {
         self.cleanup();
+    }
+}
+
+/// Makes `cmd`'s process get SIGTERM when the thread that starts it ends, which for the app
+/// is when the app does: the CUBE device lives in this process, so a QEMU left behind would
+/// run a machine nobody can reach. (Start machines from a long-lived thread, such as the
+/// app's executor threads.)
+fn tied(cmd: &mut Command) -> &mut Command {
+    use std::os::unix::process::CommandExt;
+    let parent = std::process::id() as libc::pid_t;
+    // SAFETY: the closure runs between fork and exec and only makes async-signal-safe calls.
+    unsafe {
+        cmd.pre_exec(move || {
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM as libc::c_ulong) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            // The parent may have ended before prctl.
+            if libc::getppid() != parent {
+                libc::_exit(1);
+            }
+            Ok(())
+        })
     }
 }
 

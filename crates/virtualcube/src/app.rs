@@ -65,6 +65,9 @@ pub struct VirtualCube {
     message: Option<(SharedString, bool)>,
     confirm_delete: Option<Uuid>,
     host_clipboard: String,
+    /// When closing the window was refused because machines run: closing again soon after
+    /// turns them off.
+    close_refused: Option<std::time::Instant>,
     _poll: Task<()>,
 }
 
@@ -89,6 +92,8 @@ fn api_names(apis: u32) -> String {
 
 impl VirtualCube {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let this = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |_, cx| this.update(cx, |this, cx| this.should_close(cx)).unwrap_or(true));
         let store = Store::user().unwrap_or_else(|_| Store::at("virtualcube-machines"));
         let entries = store.list();
         let selected = entries.first().map(|e| e.config.id);
@@ -123,6 +128,7 @@ impl VirtualCube {
             message: None,
             confirm_delete: None,
             host_clipboard: String::new(),
+            close_refused: None,
             _poll: poll,
         }
     }
@@ -177,6 +183,27 @@ impl VirtualCube {
 
     fn selected_entry(&self) -> Option<&Entry> {
         self.selected.and_then(|id| self.entries.iter().find(|e| e.config.id == id))
+    }
+
+    /// The machines run in this process (their CUBE device and screen do), so closing the
+    /// window ends them. The first close is refused with a warning; a second one within ten
+    /// seconds turns them off.
+    fn should_close(&mut self, cx: &mut Context<Self>) -> bool {
+        let running = self.running.values().filter(|r| !r.machine.is_stopped()).count();
+        if running == 0 {
+            return true;
+        }
+        if self.close_refused.is_some_and(|t| t.elapsed() < Duration::from_secs(10)) {
+            for r in self.running.values() {
+                r.machine.force_off();
+            }
+            return true;
+        }
+        self.close_refused = Some(std::time::Instant::now());
+        let what = if running == 1 { "A machine is".to_owned() } else { format!("{running} machines are") };
+        self.say(format!("{what} running. Shut it down first, or close the window again to turn it off."), true);
+        cx.notify();
+        false
     }
 
     fn say(&mut self, text: impl Into<SharedString>, error: bool) {
@@ -271,8 +298,13 @@ impl VirtualCube {
         if !iso.is_empty() {
             config.cdroms.push(iso.into());
         }
-        if self.hw.caps.qemu.as_ref().is_some_and(|(_, v)| v.starts_with(|c: char| c < '9')) {
-            // Older QEMU has no virtio-gpu Venus.
+        let qemu_major = self.hw.caps.qemu.as_ref().and_then(|(_, v)| v.split('.').next()?.parse::<u32>().ok());
+        if !self.hw.caps.qemu_features.virgl && config.gpu.mode == GpuMode::Virtio3d {
+            // This QEMU was built without virglrenderer: 3D would not start.
+            config.gpu.mode = GpuMode::Basic;
+            config.gpu.venus = false;
+        } else if qemu_major.is_some_and(|major| major < 9) {
+            // QEMU before 9.0 has no virtio-gpu Venus.
             config.gpu.venus = false;
         }
         let dir = match self.store.save(&config) {
@@ -398,6 +430,7 @@ impl VirtualCube {
                     .child(check(caps.passt.is_some(), "passt (user networking)"))
                     .child(check(caps.swtpm.is_some(), "swtpm (TPM)"))
                     .child(check(caps.vhost_net, "vhost-net"))
+                    .child(check(caps.qemu_features.virgl, "virglrenderer (3D graphics)"))
                     .child(div().text_xs().text_color(theme::text_muted()).child(format!(
                         "{} CPUs · {} · huge pages {}/{}",
                         caps.cpus,
