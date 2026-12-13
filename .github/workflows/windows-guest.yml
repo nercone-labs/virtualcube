@@ -61,7 +61,9 @@ jobs:
                  @(Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\signtool.exe" -ErrorAction SilentlyContinue) |
                  Select-Object -First 1
           if (-not $kit) { throw "signtool.exe not found" }
-          $pkg = Get-ChildItem -Recurse out\driver -Filter cubepci.inf | Select-Object -First 1
+          # The driver package (inf, sys and the catalog inf2cat made) is the folder with the .cat.
+          $pkg = Get-ChildItem -Recurse out\driver -Filter cubepci.cat | Select-Object -First 1
+          if (-not $pkg) { throw "cubepci.cat not found" }
           $dir = $pkg.DirectoryName
           & $kit.FullName sign /fd sha256 /sha1 $cert.Thumbprint "$dir\cubepci.sys" "$dir\cubepci.cat"
           New-Item -ItemType Directory -Force out\package\driver | Out-Null
