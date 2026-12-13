@@ -21,7 +21,9 @@ permissions:
 jobs:
   build:
     name: Build (${{ matrix.arch }})
-    runs-on: windows-2025
+    # The image with Visual Studio 2026, which Microsoft's own driver samples build on. The WDK
+    # comes from NuGet (guest/windows/driver/packages.config), not from the image.
+    runs-on: windows-2025-vs2026
     strategy:
       fail-fast: false
       matrix:
@@ -42,6 +44,8 @@ jobs:
       - name: Driver
         shell: pwsh
         run: |
+          nuget restore guest\windows\driver\packages.config -PackagesDirectory guest\windows\driver\packages
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $msbuild = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -requires Microsoft.Component.MSBuild -find MSBuild\**\Bin\MSBuild.exe | Select-Object -First 1
           & $msbuild guest\windows\driver\cubepci.vcxproj /p:Configuration=Release /p:Platform=${{ matrix.platform }} /p:OutDir=$PWD\out\driver\ /p:SignMode=Off
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -52,7 +56,10 @@ jobs:
           # A throwaway certificate: guests install it only with test signing on. Release
           # builds are attestation-signed by Microsoft instead (docs/guest-tools.md).
           $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=VirtualCUBE Test" -CertStoreLocation Cert:\CurrentUser\My
-          $kit = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\signtool.exe" | Sort-Object FullName | Select-Object -Last 1
+          $kit = @(Get-ChildItem -Recurse guest\windows\driver\packages -Filter signtool.exe | Where-Object { $_.DirectoryName -like '*\x64' }) +
+                 @(Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\signtool.exe" -ErrorAction SilentlyContinue) |
+                 Select-Object -First 1
+          if (-not $kit) { throw "signtool.exe not found" }
           $pkg = Get-ChildItem -Recurse out\driver -Filter cubepci.inf | Select-Object -First 1
           $dir = $pkg.DirectoryName
           & $kit.FullName sign /fd sha256 /sha1 $cert.Thumbprint "$dir\cubepci.sys" "$dir\cubepci.cat"
@@ -63,8 +70,9 @@ jobs:
       - name: MSI
         shell: pwsh
         run: |
-          dotnet tool install --global wix
-          wix extension add --global WixToolset.Util.wixext
+          # WiX 6: WiX 7 and later need the Open Source Maintenance Fee EULA accepted first.
+          dotnet tool install --global wix --version 6.0.2
+          wix extension add --global WixToolset.Util.wixext/6.0.2
           wix build guest\windows\installer\Product.wxs -ext WixToolset.Util.wixext -arch ${{ matrix.arch }} `
             -d Version=${{ inputs.version }} -d AgentExe=out\package\cube-agent.exe -d DriverDir=out\package\driver `
             -o out\package\VirtualCUBE-GuestTools-${{ matrix.arch }}.msi

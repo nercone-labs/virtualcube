@@ -87,7 +87,8 @@ pub fn list() -> Vec<UsbDevice> {
     list_in(Path::new("/sys/bus/usb/devices"))
 }
 
-#[cfg(test)]
+// The fake sysfs tree has names with ':', which Windows does not allow.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::fs;

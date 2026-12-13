@@ -1,0 +1,14 @@
+<!-- Use the WDK and SDK that `nuget restore packages.config -PackagesDirectory packages` puts
+     in packages\, so the build does not need a WDK installed on the machine. The wildcards
+     keep the version in packages.config alone; with nothing restored, they match nothing and
+     an installed WDK is used. -->
+<Project>
+  <PropertyGroup>
+    <CubePackages>$(MSBuildThisFileDirectory)packages\</CubePackages>
+  </PropertyGroup>
+  <ImportGroup Condition="'$(Platform)' == 'x64'">
+    <Import Project="$(CubePackages)Microsoft.Windows.WDK.x64.*\build\native\Microsoft.Windows.WDK.x64.props" />
+    <Import Project="$(CubePackages)Microsoft.Windows.SDK.CPP.x64.*\build\native\Microsoft.Windows.SDK.cpp.x64.props" />
+  </ImportGroup>
+  <Import Project="$(CubePackages)Microsoft.Windows.SDK.CPP.*\build\native\Microsoft.Windows.SDK.cpp.props" />
+</Project>

@@ -1,0 +1,13 @@
+# OSV-Scanner: read by the test-osv job of nercone-dev/workflows' test.yml.
+
+# Both advisories say only that a crate is unmaintained; neither names a flaw, and
+# neither has a fixed release. Both crates come in through gpui (the UI framework),
+# which has no release without them yet. Remove these when gpui moves off them.
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0192"
+reason = "ttf-parser is unmaintained (no known flaw, no fix); it is a dependency of gpui 0.3."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0436"
+reason = "paste is unmaintained (no known flaw, no fix); it is a dependency of rav1e, pulled in through gpui's image support."

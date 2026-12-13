@@ -18,6 +18,18 @@ Without Windows Installer, run `windows\install.ps1` as Administrator (`-Uninsta
 
 For Windows guests also install the virtio drivers ([virtio-win](https://github.com/virtio-win/virtio-win-pkg-scripts)) if you switch the disk or network to virtio.
 
+**Building.** On Windows with Visual Studio 2026 (C++ workload) and the .NET SDK, from the repository root:
+
+```powershell
+cargo build --release -p cube-agent
+nuget restore guest\windows\driver\packages.config -PackagesDirectory guest\windows\driver\packages
+msbuild guest\windows\driver\cubepci.vcxproj /p:Configuration=Release /p:Platform=x64
+dotnet tool install --global wix --version 6.0.2
+wix extension add --global WixToolset.Util.wixext/6.0.2
+```
+
+The WDK comes from NuGet, so it need not be installed. The MSI is then built as in `.github/workflows/windows-guest.yml`.
+
 **Signing.** Release builds of `cubepci.sys` must be signed through Microsoft's attestation signing to load on a normal Windows. Builds from CI are test-signed: enable test signing in the guest (`bcdedit /set testsigning on`, then reboot) to use them.
 
 ## Linux

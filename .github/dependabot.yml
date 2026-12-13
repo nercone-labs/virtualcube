@@ -28,3 +28,11 @@ updates:
     groups:
       minor-and-patch:
         update-types: ["minor", "patch"]
+
+  - package-ecosystem: "nuget"
+    directory: "/guest/windows/driver"
+    schedule:
+      interval: "daily"
+    groups:
+      windows-kits:
+        patterns: ["Microsoft.Windows.*"]

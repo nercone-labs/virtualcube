@@ -445,7 +445,8 @@ pub fn build(input: &LaunchInputs<'_>) -> Result<Launch, Error> {
     Ok(Launch { args: a, sidecars, vars })
 }
 
-#[cfg(test)]
+// The expected values are Linux paths: QEMU runs only on Linux hosts.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
