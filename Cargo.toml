@@ -31,7 +31,7 @@ toml = "0.9"
 libc = "0.2"
 lexopt = "0.3"
 crossbeam-channel = "0.5"
-parking_lot = "0.12"
+parking_lot = "0.13"
 uuid = { version = "1", features = ["v4", "serde"] }
 dirs = "6"
 gpui = "0.3"
