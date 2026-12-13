@@ -11,3 +11,18 @@ reason = "ttf-parser is unmaintained (no known flaw, no fix); it is a dependency
 [[IgnoredVulns]]
 id = "RUSTSEC-2024-0436"
 reason = "paste is unmaintained (no known flaw, no fix); it is a dependency of rav1e, pulled in through gpui's image support."
+
+# zbus 6 took these crates in as its own modules. gpui's accessibility and portal crates
+# (accesskit_unix, atspi, ashpd) still use zbus 5, which depends on them.
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0370"
+reason = "zvariant is unmaintained (merged into zbus 6; no known flaw); it comes through gpui's zbus 5 dependencies."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0371"
+reason = "zbus_names is unmaintained (merged into zbus 6; no known flaw); it comes through gpui's zbus 5 dependencies."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0372"
+reason = "zvariant_derive is unmaintained (merged into zbus 6; no known flaw); it comes through gpui's zbus 5 dependencies."

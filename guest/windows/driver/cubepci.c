@@ -213,7 +213,7 @@ VOID CubeEvtDpc(_In_ WDFINTERRUPT Interrupt, _In_ WDFOBJECT AssociatedObject)
     InterlockedOr(&ctx->PendingCauses, (LONG)causes);
     /* Wake every waiter; a cause with no waiter stays pending for the next one. */
     while (NT_SUCCESS(WdfIoQueueRetrieveNextRequest(ctx->WaitQueue, &request))) {
-        PULONG out;
+        PULONG out = NULL;
         ULONG pending = (ULONG)InterlockedExchange(&ctx->PendingCauses, 0);
         if (NT_SUCCESS(WdfRequestRetrieveOutputBuffer(request, sizeof(ULONG), (PVOID *)&out, NULL))) {
             *out = pending;
@@ -302,7 +302,7 @@ VOID CubeEvtIoDeviceControl(_In_ WDFQUEUE Queue, _In_ WDFREQUEST Request, _In_ s
 
     switch (IoControlCode) {
     case IOCTL_CUBE_READ_REG: {
-        PULONG in, out;
+        PULONG in = NULL, out = NULL;
         status = WdfRequestRetrieveInputBuffer(Request, sizeof(ULONG), (PVOID *)&in, NULL);
         if (NT_SUCCESS(status)) {
             status = WdfRequestRetrieveOutputBuffer(Request, sizeof(ULONG), (PVOID *)&out, NULL);
@@ -331,7 +331,7 @@ VOID CubeEvtIoDeviceControl(_In_ WDFQUEUE Queue, _In_ WDFREQUEST Request, _In_ s
         break;
     }
     case IOCTL_CUBE_WAIT_IRQ: {
-        PULONG out;
+        PULONG out = NULL;
         ULONG pending = (ULONG)InterlockedExchange(&ctx->PendingCauses, 0);
         if (pending != 0) {
             status = WdfRequestRetrieveOutputBuffer(Request, sizeof(ULONG), (PVOID *)&out, NULL);
