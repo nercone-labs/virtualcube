@@ -216,12 +216,14 @@ impl Machine {
         }
 
         // Sidecars first; QEMU connects to them.
-        let mut sidecars = Vec::new();
+        // Ended when the start fails; handed to the machine when it succeeds.
+        let mut sidecars = Sidecars(Vec::new());
         for s in &launch.sidecars {
             let program = host::find_program(s.program).ok_or_else(|| StartError::Host(format!("{} is not installed", s.program)))?;
-            let mut child = tied(Command::new(program).args(&s.args).stdin(Stdio::null())).spawn().map_err(io_err(s.name))?;
-            wait_for_socket(&s.socket, &mut child, Duration::from_secs(5))?;
-            sidecars.push(child);
+            let child = tied(Command::new(program).args(&s.args).stdin(Stdio::null())).spawn().map_err(io_err(s.name))?;
+            sidecars.0.push(child);
+            let child = sidecars.0.last_mut().expect("just pushed");
+            wait_for_socket(&s.socket, child, Duration::from_secs(5))?;
         }
 
         // The CUBE device must be listening before QEMU starts.
@@ -281,7 +283,7 @@ impl Machine {
         let machine = Arc::new(Self {
             run,
             qemu: Mutex::new(Some(child)),
-            sidecars: Mutex::new(sidecars),
+            sidecars: Mutex::new(std::mem::take(&mut sidecars.0)),
             qmp,
             cube,
             guest: Mutex::new(GuestStatus::default()),
@@ -439,6 +441,7 @@ impl Machine {
             let mut g = self.guest.lock();
             match msg {
                 Message::Hello { software, features, .. } => {
+                    log::info!("{}: guest agent {software} connected (features {features:#x})", self.entry.config.name);
                     g.software = software.to_owned();
                     g.features = features;
                 }
@@ -447,6 +450,7 @@ impl Machine {
                     changed = false;
                 }
                 Message::GuestInfo { os, os_name, kernel, hostname, addresses } => {
+                    log::info!("{}: guest {os_name} ({kernel}), host name {hostname}, addresses {addresses}", self.entry.config.name);
                     g.os = Some(os);
                     g.os_name = os_name.to_owned();
                     g.kernel = kernel.to_owned();
@@ -648,6 +652,18 @@ impl Machine {
 impl Drop for Machine {
     fn drop(&mut self) {
         self.cleanup();
+    }
+}
+
+/// Programs started beside QEMU, ended when dropped.
+struct Sidecars(Vec<Child>);
+
+impl Drop for Sidecars {
+    fn drop(&mut self) {
+        for child in &mut self.0 {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 }
 
