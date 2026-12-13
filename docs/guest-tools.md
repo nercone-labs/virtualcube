@@ -30,7 +30,17 @@ wix extension add --global WixToolset.Util.wixext/6.0.2
 
 The WDK comes from NuGet, so it need not be installed. The MSI is then built as in `.github/workflows/windows-guest.yml`.
 
-**Signing.** Release builds of `cubepci.sys` must be signed through Microsoft's attestation signing to load on a normal Windows. Builds from CI are test-signed: enable test signing in the guest (`bcdedit /set testsigning on`, then reboot) to use them.
+**Signing.** Release builds of `cubepci.sys` must be signed through Microsoft's attestation signing to load on a normal Windows. Builds from CI are test-signed with a certificate made for each build. To use one: turn Secure Boot off for the machine, run `bcdedit /set testsigning on` in the guest and reboot, and trust the certificate before installing (as Administrator, in the folder with the driver):
+
+```powershell
+$cert = (Get-AuthenticodeSignature driver\cubepci.cat).SignerCertificate
+foreach ($store in 'Root', 'TrustedPublisher') {
+  $s = New-Object Security.Cryptography.X509Certificates.X509Store($store, 'LocalMachine')
+  $s.Open('ReadWrite'); $s.Add($cert); $s.Close()
+}
+```
+
+**The display size.** With the Basic GPU, Windows has one display mode (the one the firmware set, 1920×1080 by default), so the screen does not follow the window. Display modes come with a display driver: virtio-gpu with virtio-win's `viogpudo`, or a passed-through GPU.
 
 ## Linux
 
@@ -51,7 +61,7 @@ No kernel module of VirtualCUBE's own is needed: the agent maps the device's BAR
 | Guest information (system, host name, addresses) | ✓ | ✓ |
 | GPU APIs (Vulkan, OpenGL, OpenCL, HIP, CUDA, Direct3D, VA-API) | ✓ | ✓ |
 | Clipboard (text) | ✓ (Wayland and X11) | ✓ |
-| Display follows the window | ✓ (X11 through xrandr; Wayland compositors by themselves) | ✓ (closest display mode) |
+| Display follows the window | ✓ (X11 through xrandr; Wayland compositors by themselves) | ✓ (closest display mode; needs a display driver, see above) |
 | Clock | ✓ | ✓ |
 | Shut down, reboot, suspend, lock | ✓ | ✓ |
 | Network queues | ✓ (ethtool, RPS) | NetKVM does it by itself |

@@ -27,8 +27,7 @@ VirtualCUBE is new. What has been run, and what has only been built:
 | Starting a VM (command line, firmware, display, QMP) | Tested: boots to the UEFI screen, shown through the display client |
 | Linux guest agent | Tested in a Linux guest: bring-up, interrupts (uio_pci_generic), guest information, heartbeats, power-off |
 | GUI | Driven on X11 and checked by screenshots: creating a machine, its settings and host device lists, starting, the screen, keyboard input (Shift and symbols), closing with machines running |
-| Windows guest agent | Builds for `x86_64-pc-windows-msvc`; not yet run in a guest |
-| Windows driver (cubepci) and MSI | Written; built only by CI (needs the WDK and WiX), not yet run |
+| Windows guest tools (cubepci driver, agent, MSI) | Built by CI; run in a Windows 11 24H2 guest (test-signed): the MSI installs, the driver starts, the agent connects at boot, guest information, clock, clipboard both ways, shut down |
 | virtio-gpu Venus, VFIO GPU passthrough, camera bridge, USB hot-plug | Implemented; not yet tested on hardware |
 
 Not there yet: a camera in Windows guests through the CUBE device (pass the camera through as USB instead); screen capture in Linux guests (their screen is QEMU's display); Direct3D and HIP without a passed-through GPU (no API forwarding). The CUBE device's PCI vendor ID (0xC0BE) is not assigned by the PCI-SIG and will change before 1.0, and the Windows driver needs Microsoft's attestation signing before guests can load it without test signing.

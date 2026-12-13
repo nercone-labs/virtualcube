@@ -255,8 +255,9 @@ impl ConsoleView {
         match self.last_resize {
             Some((lw, lh, at)) if (lw, lh) == (w, h) => {
                 if at.elapsed() > Duration::from_millis(400) {
-                    self.machine.resize_display(w, h, (self.scale * 1000.0) as u32);
-                    self.last_resize = Some((w, h, Instant::now() + Duration::from_secs(3600)));
+                    // Done until the size changes; if no agent took it, ask again in 2 s.
+                    let retry = if self.machine.resize_display(w, h, (self.scale * 1000.0) as u32) { 3600 } else { 2 };
+                    self.last_resize = Some((w, h, Instant::now() + Duration::from_secs(retry)));
                 }
             }
             Some((_, _, at)) if at > Instant::now() => {

@@ -256,11 +256,17 @@ impl RfbClient {
     }
 }
 
-fn resize_fb(display: &Display, width: u32, height: u32) {
+/// Makes the framebuffer `width`×`height`; returns whether its size changed (a new, blank
+/// framebuffer, which needs a full update to fill).
+fn resize_fb(display: &Display, width: u32, height: u32) -> bool {
     let mut fb = display.framebuffer.lock();
+    if (fb.width, fb.height) == (width, height) {
+        return false;
+    }
     fb.width = width;
     fb.height = height;
     fb.pixels = vec![0; (width as usize) * (height as usize) * 4];
+    true
 }
 
 fn read_loop(r: &mut impl Read, client: &RfbClient) -> io::Result<()> {
@@ -271,6 +277,7 @@ fn read_loop(r: &mut impl Read, client: &RfbClient) -> io::Result<()> {
             0 => {
                 skip(r, 1)?;
                 let rects = read_u16(r)?;
+                let mut resized = false;
                 for _ in 0..rects {
                     let x = read_u16(r)? as usize;
                     let y = read_u16(r)? as usize;
@@ -308,14 +315,15 @@ fn read_loop(r: &mut impl Read, client: &RfbClient) -> io::Result<()> {
                                 }
                             }
                         }
-                        ENC_DESKTOP_SIZE => resize_fb(display, w as u32, h as u32),
+                        ENC_DESKTOP_SIZE => resized |= resize_fb(display, w as u32, h as u32),
                         ENC_EXTENDED_DESKTOP_SIZE => {
                             display.resizable.store(true, Ordering::Relaxed);
                             let screens = read_u8(r)?;
                             skip(r, 3 + 16 * screens as u64)?;
-                            // x is the reason: 0 is a change of the server's own.
+                            // x is the reason, y the status. The size is the screen's
+                            // current one, also when a request of ours was refused.
                             if w > 0 && h > 0 {
-                                resize_fb(display, w as u32, h as u32);
+                                resized |= resize_fb(display, w as u32, h as u32);
                             }
                         }
                         ENC_QEMU_EXTENDED_KEY => display.extended_keys.store(true, Ordering::Relaxed),
@@ -323,7 +331,7 @@ fn read_loop(r: &mut impl Read, client: &RfbClient) -> io::Result<()> {
                     }
                 }
                 display.generation.fetch_add(1, Ordering::SeqCst);
-                client.request_update(true)?;
+                client.request_update(!resized)?;
             }
             1 => {
                 skip(r, 3)?;

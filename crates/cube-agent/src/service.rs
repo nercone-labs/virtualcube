@@ -47,6 +47,9 @@ fn serve(mut link: Link, stop: &AtomicBool, sessions: &mut dyn Sessions, started
     let mut seq = 0u64;
     let mut last_beat = Instant::now() - Duration::from_secs(10);
     let (deferred_tx, deferred_rx) = mpsc::channel::<PowerAction>();
+    // A screen size the host asked for before a user session (which sets it) was there:
+    // handed over once one is (the agent starts before anyone logs in).
+    let mut pending_resize: Option<(u32, u32, u32)> = None;
 
     while !stop.load(Ordering::SeqCst) {
         if last_beat.elapsed() >= Duration::from_secs(1) {
@@ -56,6 +59,11 @@ fn serve(mut link: Link, stop: &AtomicBool, sessions: &mut dyn Sessions, started
             if link.generation_changed() {
                 return Err(std::io::Error::other("the host reset the device"));
             }
+        }
+        if let Some((width, height, scale_permille)) = pending_resize
+            && sessions.send(&Message::DisplayResize { width, height, scale_permille })
+        {
+            pending_resize = None;
         }
         for frame in sessions.drain() {
             match Message::decode(&frame) {
@@ -76,6 +84,9 @@ fn serve(mut link: Link, stop: &AtomicBool, sessions: &mut dyn Sessions, started
         };
         if crate::ipc::for_session(&msg) {
             if !sessions.send(&msg) {
+                if let Message::DisplayResize { width, height, scale_permille } = msg {
+                    pending_resize = Some((width, height, scale_permille));
+                }
                 // Without a session, frames the host sent must still be released.
                 if let Message::CaptureStart { .. } = msg {
                     link.send(&Message::Error { code: 1, text: "no user session to capture" })?;

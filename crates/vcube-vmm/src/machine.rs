@@ -625,17 +625,20 @@ impl Machine {
     }
 
     /// The window's size changed: resize the guest's display to fit.
-    pub fn resize_display(&self, width: u32, height: u32, scale_permille: u32) {
+    /// Asks the guest for a screen of this size. Returns whether the guest agent took the
+    /// request; when it did not (it has not connected yet), ask again later.
+    pub fn resize_display(&self, width: u32, height: u32, scale_permille: u32) -> bool {
         if !self.entry.config.cube.auto_resize {
-            return;
+            return true;
         }
         if let Some(rfb) = self.rfb.lock().as_ref() {
             let _ = rfb.resize(width, height);
         }
-        if let Some(cube) = &self.cube
-            && cube.features() & features::DISPLAY_RESIZE != 0
-        {
-            let _ = cube.send(&Message::DisplayResize { width, height, scale_permille }, Duration::from_millis(50));
+        match &self.cube {
+            Some(cube) if cube.features() & features::DISPLAY_RESIZE != 0 => {
+                cube.send(&Message::DisplayResize { width, height, scale_permille }, Duration::from_millis(50)).is_ok()
+            }
+            _ => false,
         }
     }
 
