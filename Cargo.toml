@@ -33,7 +33,7 @@ lexopt = "0.3"
 crossbeam-channel = "0.5"
 parking_lot = "0.12"
 uuid = { version = "1", features = ["v4", "serde"] }
-dirs = "6"
+dirs = "7"
 gpui = "0.3"
 gpui_platform = "0.3"
 image = { version = "0.25", default-features = false }
