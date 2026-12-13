@@ -1,0 +1,57 @@
+<!--
+  The VirtualCUBE Guest Tools for Windows: the cubepci driver and the guest agent service.
+
+  wix build Product.wxs -ext WixToolset.Util.wixext -arch x64
+      -d Version=0.1.0 -d AgentExe=path\to\cube-agent.exe -d DriverDir=path\to\driver
+      -o VirtualCUBE-GuestTools-x64.msi
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+  <Package Name="VirtualCUBE Guest Tools" Manufacturer="VirtualCUBE" Version="$(var.Version)"
+           UpgradeCode="7c0be5a1-0b3e-4c8e-9d2a-c0be00000001" Scope="perMachine" Compressed="yes">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of the VirtualCUBE Guest Tools is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <StandardDirectory Id="ProgramFiles6432Folder">
+      <Directory Id="INSTALLFOLDER" Name="VirtualCUBE">
+        <Directory Id="DRIVERFOLDER" Name="driver" />
+      </Directory>
+    </StandardDirectory>
+
+    <ComponentGroup Id="Agent" Directory="INSTALLFOLDER">
+      <Component>
+        <File Id="AgentExe" Source="$(var.AgentExe)" Name="cube-agent.exe" KeyPath="yes" />
+        <!-- LocalSystem: the device is open to SYSTEM only, and the agent starts its desktop
+             helper in the console session. -->
+        <ServiceInstall Name="CubeAgent" DisplayName="VirtualCUBE Guest Agent"
+                        Description="Connects this machine to VirtualCUBE through the CUBE device: clipboard, display, time, power and GPU information."
+                        Type="ownProcess" Start="auto" ErrorControl="normal" Arguments="service" Account="LocalSystem">
+          <util:ServiceConfig FirstFailureActionType="restart" SecondFailureActionType="restart" ThirdFailureActionType="restart" RestartServiceDelayInSeconds="5" />
+        </ServiceInstall>
+        <ServiceControl Id="CubeAgentControl" Name="CubeAgent" Start="install" Stop="both" Remove="uninstall" Wait="no" />
+      </Component>
+    </ComponentGroup>
+
+    <ComponentGroup Id="Driver" Directory="DRIVERFOLDER">
+      <Component><File Source="$(var.DriverDir)\cubepci.sys" /></Component>
+      <Component><File Id="DriverInf" Source="$(var.DriverDir)\cubepci.inf" /></Component>
+      <Component><File Source="$(var.DriverDir)\cubepci.cat" /></Component>
+    </ComponentGroup>
+
+    <Feature Id="Main" Title="VirtualCUBE Guest Tools">
+      <ComponentGroupRef Id="Agent" />
+      <ComponentGroupRef Id="Driver" />
+    </Feature>
+
+    <!-- The driver goes into the driver store, and onto the device if it is present. The
+         agent waits for the device, so the order of the two does not matter. -->
+    <SetProperty Id="InstallDriver" Value="&quot;[System64Folder]pnputil.exe&quot; /add-driver &quot;[DRIVERFOLDER]cubepci.inf&quot; /install" Before="InstallDriver" Sequence="execute" />
+    <CustomAction Id="InstallDriver" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="ignore" />
+    <SetProperty Id="RemoveDriver" Value="&quot;[System64Folder]pnputil.exe&quot; /delete-driver cubepci.inf /uninstall /force" Before="RemoveDriver" Sequence="execute" />
+    <CustomAction Id="RemoveDriver" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="ignore" />
+
+    <InstallExecuteSequence>
+      <Custom Action="InstallDriver" After="InstallFiles" Condition="NOT REMOVE" />
+      <Custom Action="RemoveDriver" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot;" />
+    </InstallExecuteSequence>
+  </Package>
+</Wix>

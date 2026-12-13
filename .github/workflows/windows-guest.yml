@@ -1,0 +1,78 @@
+name: Windows guest tools
+
+# Builds the Windows guest tools: cube-agent.exe, the cubepci driver (KMDF, WDK) and the
+# MSI (WiX). Called by test.yml (to see that they build) and release.yml (to release them).
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: MAJOR.MINOR.PATCH written into the MSI.
+        type: string
+        required: true
+      ref:
+        description: What to check out (the release tag); empty for the event's commit.
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (${{ matrix.arch }})
+    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            target: x86_64-pc-windows-msvc
+            platform: x64
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Agent
+        run: |
+          rustup target add ${{ matrix.target }}
+          cargo build --locked --release -p cube-agent --target ${{ matrix.target }}
+
+      - name: Driver
+        shell: pwsh
+        run: |
+          $msbuild = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -requires Microsoft.Component.MSBuild -find MSBuild\**\Bin\MSBuild.exe | Select-Object -First 1
+          & $msbuild guest\windows\driver\cubepci.vcxproj /p:Configuration=Release /p:Platform=${{ matrix.platform }} /p:OutDir=$PWD\out\driver\ /p:SignMode=Off
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Test-sign the driver
+        shell: pwsh
+        run: |
+          # A throwaway certificate: guests install it only with test signing on. Release
+          # builds are attestation-signed by Microsoft instead (docs/guest-tools.md).
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=VirtualCUBE Test" -CertStoreLocation Cert:\CurrentUser\My
+          $kit = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\signtool.exe" | Sort-Object FullName | Select-Object -Last 1
+          $pkg = Get-ChildItem -Recurse out\driver -Filter cubepci.inf | Select-Object -First 1
+          $dir = $pkg.DirectoryName
+          & $kit.FullName sign /fd sha256 /sha1 $cert.Thumbprint "$dir\cubepci.sys" "$dir\cubepci.cat"
+          New-Item -ItemType Directory -Force out\package\driver | Out-Null
+          Copy-Item "$dir\cubepci.sys","$dir\cubepci.inf","$dir\cubepci.cat" out\package\driver\
+          Copy-Item target\${{ matrix.target }}\release\cube-agent.exe out\package\
+
+      - name: MSI
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix
+          wix extension add --global WixToolset.Util.wixext
+          wix build guest\windows\installer\Product.wxs -ext WixToolset.Util.wixext -arch ${{ matrix.arch }} `
+            -d Version=${{ inputs.version }} -d AgentExe=out\package\cube-agent.exe -d DriverDir=out\package\driver `
+            -o out\package\VirtualCUBE-GuestTools-${{ matrix.arch }}.msi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Remove-Item out\package\*.wixpdb -ErrorAction SilentlyContinue
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-guest-${{ matrix.arch }}
+          path: out/package/
+          if-no-files-found: error

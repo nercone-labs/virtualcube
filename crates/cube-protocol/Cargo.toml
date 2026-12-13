@@ -1,0 +1,15 @@
+[package]
+name = "cube-protocol"
+description = "The CUBE PCIe device protocol shared by VirtualCUBE and its guest agents"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+default = ["std"]
+std = ["alloc"]
+alloc = []

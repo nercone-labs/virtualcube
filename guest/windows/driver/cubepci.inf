@@ -1,0 +1,66 @@
+;
+; cubepci.inf: the CUBE device of VirtualCUBE guests.
+;
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = System
+ClassGuid   = {4d36e97d-e325-11ce-bfc1-08002be10318}
+Provider    = %Provider%
+CatalogFile = cubepci.cat
+DriverVer   = 01/01/2026,0.1.0.0
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%
+
+[SourceDisksFiles]
+cubepci.sys = 1
+
+[Manufacturer]
+%Provider% = CubePci, NTamd64.10.0...16299, NTarm64.10.0...16299
+
+[CubePci.NTamd64.10.0...16299]
+%DeviceDesc% = CubePci_Device, PCI\VEN_C0BE&DEV_0001
+
+[CubePci.NTarm64.10.0...16299]
+%DeviceDesc% = CubePci_Device, PCI\VEN_C0BE&DEV_0001
+
+[CubePci_Device.NT]
+CopyFiles = CubePci_Files
+
+[CubePci_Files]
+cubepci.sys
+
+[CubePci_Device.NT.HW]
+AddReg = CubePci_MSI
+
+[CubePci_MSI]
+; MSI-X with one message per vector (configuration, ring).
+HKR, Interrupt Management\MessageSignaledInterruptProperties, MSISupported, 0x00010001, 1
+HKR, Interrupt Management\MessageSignaledInterruptProperties, MessageNumberLimit, 0x00010001, 2
+
+[CubePci_Device.NT.Services]
+AddService = cubepci, 0x00000002, CubePci_Service
+
+[CubePci_Service]
+DisplayName   = %ServiceName%
+ServiceType   = 1               ; SERVICE_KERNEL_DRIVER
+StartType     = 3               ; SERVICE_DEMAND_START
+ErrorControl  = 1               ; SERVICE_ERROR_NORMAL
+ServiceBinary = %13%\cubepci.sys
+
+[CubePci_Device.NT.Wdf]
+KmdfService = cubepci, CubePci_Wdf
+
+[CubePci_Wdf]
+KmdfLibraryVersion = $KMDFVERSION$
+
+[Strings]
+Provider    = "VirtualCUBE"
+DiskName    = "VirtualCUBE Guest Tools"
+DeviceDesc  = "VirtualCUBE CUBE Device"
+ServiceName = "VirtualCUBE CUBE Device Driver"

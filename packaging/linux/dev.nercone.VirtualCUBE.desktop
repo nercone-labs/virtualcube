@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=VirtualCUBE
+GenericName=Virtual Machines
+Comment=Run Windows and Linux virtual machines with GPU acceleration and passthrough
+Exec=virtualcube
+Icon=dev.nercone.VirtualCUBE
+Terminal=false
+Categories=System;Emulator;
+Keywords=VM;virtual machine;KVM;QEMU;VFIO;
+StartupWMClass=dev.nercone.VirtualCUBE

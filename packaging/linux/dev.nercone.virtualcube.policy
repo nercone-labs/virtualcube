@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- Lets VirtualCUBE run its helper as root for PCI passthrough, huge pages and tap
+     devices. install.sh writes the helper's real path into exec.path. -->
+<policyconfig>
+  <vendor>VirtualCUBE</vendor>
+  <vendor_url>https://github.com/nercone-labs/virtualcube</vendor_url>
+  <action id="dev.nercone.virtualcube.helper">
+    <description>Prepare devices for a virtual machine</description>
+    <message>VirtualCUBE needs to hand a device to a virtual machine or change host settings</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/virtualcube/vcube-helper</annotate>
+  </action>
+</policyconfig>

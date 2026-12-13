@@ -1,0 +1,8 @@
+[package]
+name = "guest-init"
+version = "0.0.0"
+edition = "2024"
+[dependencies]
+libc = "0.2"
+# Its own workspace: it is built for musl and only for the guest test.
+[workspace]
