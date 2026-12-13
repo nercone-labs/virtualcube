@@ -36,7 +36,11 @@ CopyFiles = CubePci_Files
 cubepci.sys
 
 [CubePci_Device.NT.HW]
-AddReg = CubePci_MSI
+AddReg = CubePci_MSI, CubePci_Security
+
+[CubePci_Security]
+; LocalSystem and Administrators only: the device speaks to the host.
+HKR,,Security,,"D:P(A;;GA;;;SY)(A;;GA;;;BA)"
 
 [CubePci_MSI]
 ; MSI-X with one message per vector (configuration, ring).

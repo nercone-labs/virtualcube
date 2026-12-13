@@ -63,8 +63,10 @@ NTSTATUS CubeEvtDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INIT DeviceI
     WDFDEVICE device;
     PDEVICE_CONTEXT ctx;
     DECLARE_CONST_UNICODE_STRING(symlink, CUBE_SYMLINK);
-    /* LocalSystem and Administrators only: the device speaks to the host. */
-    DECLARE_CONST_UNICODE_STRING(sddl, L"D:P(A;;GA;;;SY)(A;;GA;;;BA)");
+    /* Only LocalSystem and Administrators may open the device, which speaks to the host:
+     * cubepci.inf sets that (Security). WdfDeviceInitAssignSDDLString is for control
+     * devices and raw PDOs; for this function device WdfDeviceCreate fails with
+     * STATUS_INVALID_SECURITY_DESCR. */
     UNREFERENCED_PARAMETER(Driver);
 
     WDF_PNPPOWER_EVENT_CALLBACKS_INIT(&pnp);
@@ -76,10 +78,6 @@ NTSTATUS CubeEvtDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INIT DeviceI
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attributes, FILE_CONTEXT);
     WdfDeviceInitSetFileObjectConfig(DeviceInit, &fileConfig, &attributes);
     WdfDeviceInitSetIoInCallerContextCallback(DeviceInit, CubeEvtIoInCallerContext);
-    status = WdfDeviceInitAssignSDDLString(DeviceInit, &sddl);
-    if (!NT_SUCCESS(status)) {
-        return status;
-    }
 
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attributes, DEVICE_CONTEXT);
     status = WdfDeviceCreate(&DeviceInit, &attributes, &device);

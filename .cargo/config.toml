@@ -1,0 +1,8 @@
+# Windows: link the C runtime statically, so cube-agent.exe runs on a Windows without the
+# Visual C++ Redistributable (a fresh install has no vcruntime140.dll; the service then
+# fails to start with STATUS_DLL_NOT_FOUND).
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

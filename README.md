@@ -14,7 +14,7 @@ See [docs/usage.md](docs/usage.md) to install and use it, [docs/guest-tools.md](
 ## Requirements
 
 - Linux on x86-64 or AArch64 with KVM (`/dev/kvm`), and for PCI passthrough an IOMMU (`intel_iommu=on` or `amd_iommu=on`).
-- QEMU 10.1 or later (the vfio-user client of the CUBE device), built with OpenGL and virglrenderer for 3D; `qemu-img`; OVMF (edk2) for UEFI; `swtpm` for a TPM; `passt` for user networking.
+- QEMU 10.1 or later (the vfio-user client of the CUBE device); `qemu-img`; OVMF (edk2) for UEFI; `swtpm` for a TPM; `passt` for user networking. Optional parts of QEMU are found at start and used when present: virglrenderer (3D graphics; without it machines use the Basic GPU), io_uring for disks, and the PipeWire, PulseAudio or ALSA audio drivers.
 
 ## Status
 
@@ -26,7 +26,7 @@ VirtualCUBE is new. What has been run, and what has only been built:
 | CUBE device over vfio-user | Tested with QEMU 11.1: identity, BARs, MSI-X/INTx |
 | Starting a VM (command line, firmware, display, QMP) | Tested: boots to the UEFI screen, shown through the display client |
 | Linux guest agent | Tested in a Linux guest: bring-up, interrupts (uio_pci_generic), guest information, heartbeats, power-off |
-| GUI | Starts and runs; the interaction has had little testing |
+| GUI | Driven on X11 and checked by screenshots: creating a machine, its settings and host device lists, starting, the screen, keyboard input (Shift and symbols), closing with machines running |
 | Windows guest agent | Builds for `x86_64-pc-windows-msvc`; not yet run in a guest |
 | Windows driver (cubepci) and MSI | Written; built only by CI (needs the WDK and WiX), not yet run |
 | virtio-gpu Venus, VFIO GPU passthrough, camera bridge, USB hot-plug | Implemented; not yet tested on hardware |
