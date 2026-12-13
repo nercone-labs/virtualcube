@@ -231,7 +231,7 @@ VOID CubeEvtIoInCallerContext(_In_ WDFDEVICE Device, _In_ WDFREQUEST Request)
     WDF_REQUEST_PARAMETERS params;
     PDEVICE_CONTEXT ctx = DeviceGetContext(Device);
     PFILE_CONTEXT fctx;
-    CUBE_SHM_MAPPING *out;
+    CUBE_SHM_MAPPING *out = NULL;
     NTSTATUS status;
 
     WDF_REQUEST_PARAMETERS_INIT(&params);
@@ -319,7 +319,7 @@ VOID CubeEvtIoDeviceControl(_In_ WDFQUEUE Queue, _In_ WDFREQUEST Request, _In_ s
         break;
     }
     case IOCTL_CUBE_WRITE_REG: {
-        CUBE_WRITE_REG *in;
+        CUBE_WRITE_REG *in = NULL;
         status = WdfRequestRetrieveInputBuffer(Request, sizeof(*in), (PVOID *)&in, NULL);
         if (NT_SUCCESS(status)) {
             if (in->Offset % 4 != 0 || in->Offset >= CUBE_REGS_SIZE) {
