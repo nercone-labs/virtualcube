@@ -138,11 +138,12 @@ NTSTATUS CubeEvtPrepareHardware(_In_ WDFDEVICE Device, _In_ WDFCMRESLIST Raw, _I
         case CmResourceTypeInterrupt: {
             WDF_INTERRUPT_CONFIG config;
             WDF_OBJECT_ATTRIBUTES attributes;
+            WDFINTERRUPT interrupt; /* owned by the device; WdfInterruptCreate needs somewhere to put it */
             WDF_INTERRUPT_CONFIG_INIT(&config, CubeEvtIsr, CubeEvtDpc);
             config.InterruptTranslated = desc;
             config.InterruptRaw = WdfCmResourceListGetDescriptor(Raw, i);
             WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attributes, INTERRUPT_CONTEXT);
-            status = WdfInterruptCreate(Device, &config, &attributes, WDF_NO_HANDLE);
+            status = WdfInterruptCreate(Device, &config, &attributes, &interrupt);
             if (!NT_SUCCESS(status)) {
                 return status;
             }
