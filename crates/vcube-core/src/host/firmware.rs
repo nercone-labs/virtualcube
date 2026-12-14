@@ -128,12 +128,14 @@ pub fn list(dirs: &[PathBuf], arch: Arch) -> Vec<UefiFirmware> {
 }
 
 /// The firmware to boot with: with Secure Boot, one with Microsoft's keys enrolled if any,
-/// else any Secure Boot build; without, one without Secure Boot.
+/// else any Secure Boot build. Without, one without Secure Boot; where only Secure Boot
+/// builds are installed, one without enrolled keys (which enforces nothing), else any.
 pub fn choose(firmwares: &[UefiFirmware], secure_boot: bool) -> Option<&UefiFirmware> {
+    let find = |want: fn(&UefiFirmware) -> bool| firmwares.iter().find(|f| want(f));
     if secure_boot {
-        firmwares.iter().find(|f| f.secure_boot && f.enrolled_keys).or_else(|| firmwares.iter().find(|f| f.secure_boot))
+        find(|f| f.secure_boot && f.enrolled_keys).or_else(|| find(|f| f.secure_boot))
     } else {
-        firmwares.iter().find(|f| !f.secure_boot)
+        find(|f| !f.secure_boot).or_else(|| find(|f| !f.enrolled_keys)).or_else(|| firmwares.first())
     }
 }
 

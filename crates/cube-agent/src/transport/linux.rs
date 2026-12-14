@@ -23,22 +23,30 @@ pub fn find_device() -> Option<PathBuf> {
         .find(|d| read_id(d.join("vendor")) == Some(pci::VENDOR_ID) && read_id(d.join("device")) == Some(pci::DEVICE_ID))
 }
 
+/// A BAR mapped through its sysfs resource file, unmapped when dropped.
 struct Map {
     ptr: NonNull<u8>,
     len: usize,
     _file: File,
 }
 
+// SAFETY: the mapping is plain memory (or device registers), usable from any thread.
+unsafe impl Send for Map {}
+
 impl Map {
     fn new(path: &Path) -> io::Result<Self> {
         let file = OpenOptions::new().read(true).write(true).open(path)?;
-        let len = file.metadata()?.len() as usize;
+        let len = usize::try_from(file.metadata()?.len()).map_err(io::Error::other)?;
+        if len == 0 {
+            return Err(io::Error::other(format!("{}: the BAR is empty", path.display())));
+        }
         // SAFETY: mapping a sysfs resource file of `len` bytes.
         let ptr = unsafe { libc::mmap(std::ptr::null_mut(), len, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_SHARED, file.as_raw_fd(), 0) };
         if ptr == libc::MAP_FAILED {
             return Err(io::Error::other(format!("{}: {}", path.display(), io::Error::last_os_error())));
         }
-        Ok(Self { ptr: NonNull::new(ptr.cast()).unwrap(), len, _file: file })
+        let ptr = NonNull::new(ptr.cast()).ok_or_else(|| io::Error::other(format!("{}: mapped at address zero", path.display())))?;
+        Ok(Self { ptr, len, _file: file })
     }
 }
 
@@ -50,21 +58,20 @@ impl Drop for Map {
 }
 
 pub struct LinuxTransport {
-    dev: PathBuf,
     regs: Map,
     shm: Map,
-    /// `/dev/uioN`, whose reads block until the next interrupt.
-    uio: Option<File>,
+    /// `/dev/uioN`, whose reads block until the next interrupt, and the device's
+    /// configuration space, through which INTx is unmasked after each.
+    uio: Option<(File, File)>,
 }
 
-unsafe impl Send for LinuxTransport {}
-
-/// Binds the device to `uio_pci_generic` and returns its `/dev/uioN`.
-fn bind_uio(dev: &Path) -> io::Result<File> {
+/// Binds the device to `uio_pci_generic` and returns its `/dev/uioN` and its configuration
+/// space.
+fn bind_uio(dev: &Path) -> io::Result<(File, File)> {
     let name = dev.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_owned();
     let driver = std::fs::read_link(dev.join("driver")).ok().and_then(|p| p.file_name()?.to_str().map(str::to_owned));
     if driver.as_deref() != Some("uio_pci_generic") {
-        let _ = std::process::Command::new("modprobe").arg("uio_pci_generic").status();
+        let _ = std::process::Command::new("modprobe").arg("uio_pci_generic").stderr(std::process::Stdio::null()).status();
         let write = |path: PathBuf, value: &str| std::fs::write(&path, value).map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())));
         write(dev.join("driver_override"), "uio_pci_generic")?;
         if driver.is_some() {
@@ -72,24 +79,29 @@ fn bind_uio(dev: &Path) -> io::Result<File> {
         }
         write("/sys/bus/pci/drivers_probe".into(), &name)?;
     }
-    let uio = std::fs::read_dir(dev.join("uio"))?.flatten().next().ok_or_else(|| io::Error::other("no uio node"))?;
-    let node = Path::new("/dev").join(uio.file_name());
+    // The uio node appears shortly after the driver binds.
+    let mut node = None;
     for _ in 0..50 {
-        if node.exists() {
-            break;
+        if let Some(uio) = std::fs::read_dir(dev.join("uio")).ok().and_then(|d| d.flatten().next()) {
+            let path = Path::new("/dev").join(uio.file_name());
+            if path.exists() {
+                node = Some(path);
+                break;
+            }
         }
         std::thread::sleep(Duration::from_millis(20));
     }
+    let node = node.ok_or_else(|| io::Error::other("no uio node"))?;
     let f = OpenOptions::new().read(true).open(&node)?;
-    unmask_intx(dev)?;
-    Ok(f)
+    let config = OpenOptions::new().read(true).write(true).open(dev.join("config"))?;
+    unmask_intx(&config)?;
+    Ok((f, config))
 }
 
 /// uio_pci_generic masks INTx (the command register's INTx-disable bit) when one fires; the
 /// user unmasks it through the configuration space.
-fn unmask_intx(dev: &Path) -> io::Result<()> {
+fn unmask_intx(config: &File) -> io::Result<()> {
     use std::os::unix::fs::FileExt;
-    let config = OpenOptions::new().read(true).write(true).open(dev.join("config"))?;
     let mut cmd = [0u8; 2];
     config.read_exact_at(&mut cmd, 4)?;
     let value = u16::from_le_bytes(cmd) & !(1 << 10);
@@ -113,18 +125,20 @@ impl LinuxTransport {
         if regs.len < pci::BAR_REGS_SIZE as usize {
             return Err(io::Error::other("register BAR is too small"));
         }
-        Ok(Self { dev, regs, shm, uio })
+        Ok(Self { regs, shm, uio })
     }
 }
 
 impl Transport for LinuxTransport {
     fn read_reg(&self, offset: u32) -> u32 {
-        // SAFETY: an aligned register inside BAR0.
+        debug_assert!(offset.is_multiple_of(4) && (offset as u64) < pci::BAR_REGS_SIZE);
+        // SAFETY: an aligned register inside BAR0, which `open` checked is large enough.
         unsafe { std::ptr::read_volatile(self.regs.ptr.as_ptr().add(offset as usize) as *const u32) }
     }
 
     fn write_reg(&self, offset: u32, value: u32) {
-        // SAFETY: an aligned register inside BAR0.
+        debug_assert!(offset.is_multiple_of(4) && (offset as u64) < pci::BAR_REGS_SIZE);
+        // SAFETY: an aligned register inside BAR0, which `open` checked is large enough.
         unsafe { std::ptr::write_volatile(self.regs.ptr.as_ptr().add(offset as usize) as *mut u32, value) }
     }
 
@@ -133,20 +147,35 @@ impl Transport for LinuxTransport {
     }
 
     fn wait_interrupt(&self, timeout: Duration) -> io::Result<()> {
-        let Some(uio) = &self.uio else {
-            std::thread::sleep(timeout.min(Duration::from_millis(2)));
+        let Some((uio, config)) = &self.uio else {
+            // Often enough for the clipboard and the display size, which is all a Linux guest
+            // uses the device for; each round reads a register, which costs the host a trap.
+            std::thread::sleep(timeout.min(Duration::from_millis(10)));
+            // Without a driver nobody takes the INTx line; clear its cause all the same, so
+            // the device does not keep it raised.
+            let _ = self.read_reg(pci::reg::IRQ_STATUS);
             return Ok(());
         };
         let mut pfd = libc::pollfd { fd: uio.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        // Rounded up: a timeout under a millisecond must not become a poll that returns at
+        // once, which would spin until the caller's deadline.
+        let millis = timeout.as_micros().div_ceil(1000).min(i32::MAX as u128) as i32;
         // SAFETY: one pollfd.
-        let n = unsafe { libc::poll(&mut pfd, 1, timeout.as_millis().min(i32::MAX as u128) as i32) };
+        let n = unsafe { libc::poll(&mut pfd, 1, millis) };
+        if n < 0 {
+            let e = io::Error::last_os_error();
+            return if e.kind() == io::ErrorKind::Interrupted { Ok(()) } else { Err(e) };
+        }
         if n > 0 {
+            if pfd.revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0 {
+                return Err(io::Error::other("the uio device went away"));
+            }
             let mut count = [0u8; 4];
             let mut f = uio;
             f.read_exact(&mut count)?;
             // Clear the cause first (the device lowers the line), then unmask for the next.
-            let _ = self.read_reg(cube_protocol::pci::reg::IRQ_STATUS);
-            unmask_intx(&self.dev)?;
+            let _ = self.read_reg(pci::reg::IRQ_STATUS);
+            unmask_intx(config)?;
         }
         Ok(())
     }

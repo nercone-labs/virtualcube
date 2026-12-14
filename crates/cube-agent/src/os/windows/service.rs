@@ -4,13 +4,13 @@ use crate::service::Sessions;
 use cube_protocol::Message;
 use std::ffi::OsString;
 use std::fs::File;
-use std::io::{self, BufReader};
-use std::os::windows::io::FromRawHandle;
+use std::io::{self, BufReader, Write};
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation};
 use windows::Win32::Security::{
     DuplicateTokenEx, SECURITY_ATTRIBUTES, SecurityImpersonation, SetTokenInformation, TOKEN_ALL_ACCESS, TokenPrimary, TokenSessionId,
@@ -71,7 +71,7 @@ fn service_main(_args: Vec<OsString>) {
     };
     set(ServiceState::Running, ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN);
     let mut sessions = SessionSpawner::new();
-    crate::service::run(stop, &mut sessions);
+    crate::service::run(&stop, &mut sessions);
     sessions.kill();
     set(ServiceState::Stopped, ServiceControlAccept::empty());
 }
@@ -126,21 +126,30 @@ pub fn uninstall_service() -> ExitCode {
 struct Child {
     process: HANDLE,
     session: u32,
-    stdin: File,
+    /// Frames for the helper's standard input, written by a thread of their own so that a
+    /// helper busy with something slow (a display mode change) does not hold the service.
+    stdin: mpsc::SyncSender<Vec<u8>>,
+    started: Instant,
 }
 
 unsafe impl Send for Child {}
+
+/// Frames queued for a helper before newer ones are dropped.
+const CHILD_QUEUE: usize = 1024;
 
 struct SessionSpawner {
     child: Option<Child>,
     inbox: mpsc::Receiver<Vec<u8>>,
     inbox_tx: mpsc::Sender<Vec<u8>>,
+    /// When to try starting a helper next, and how long to wait after that one fails.
+    next_try: Instant,
+    delay: Duration,
 }
 
 impl SessionSpawner {
     fn new() -> Self {
         let (inbox_tx, inbox) = mpsc::channel();
-        Self { child: None, inbox, inbox_tx }
+        Self { child: None, inbox, inbox_tx, next_try: Instant::now(), delay: Duration::from_secs(1) }
     }
 
     fn alive(&self) -> bool {
@@ -161,12 +170,30 @@ impl SessionSpawner {
         }
     }
 
+    /// A helper failed (would not start, or ended soon after): wait longer before the next.
+    fn backoff(&mut self) {
+        self.next_try = Instant::now() + self.delay;
+        self.delay = (self.delay * 2).min(Duration::from_secs(30));
+    }
+
     /// Starts the helper in the active console session, if there is one.
     fn ensure(&mut self) {
         if self.alive() {
+            if self.child.as_ref().is_some_and(|c| c.started.elapsed() > Duration::from_secs(30)) {
+                self.delay = Duration::from_secs(1);
+            }
             return;
         }
+        if let Some(c) = &self.child {
+            // It ended (or the console moved to another session).
+            if c.started.elapsed() < Duration::from_secs(10) {
+                self.backoff();
+            }
+        }
         self.kill();
+        if Instant::now() < self.next_try {
+            return;
+        }
         // SAFETY: plain call.
         let session = unsafe { WTSGetActiveConsoleSessionId() };
         if session == u32::MAX {
@@ -174,23 +201,30 @@ impl SessionSpawner {
         }
         match spawn(session, self.inbox_tx.clone()) {
             Ok(c) => self.child = Some(c),
-            Err(e) => log::warn!("cannot start the session helper: {e}"),
+            Err(e) => {
+                log::warn!("cannot start the session helper: {e}");
+                self.backoff();
+            }
         }
     }
 }
 
 fn spawn(session: u32, inbox: mpsc::Sender<Vec<u8>>) -> io::Result<Child> {
     let err = |e: windows::core::Error| io::Error::other(e.to_string());
+    // Every handle made here is owned, so each one is closed on every way out.
+    let owned = |h: HANDLE| unsafe { OwnedHandle::from_raw_handle(h.0) };
+    let raw = |h: &OwnedHandle| HANDLE(h.as_raw_handle());
     // SAFETY: Win32 calls on handles created and owned here; the child inherits only the two
     // pipe ends marked inheritable.
     unsafe {
         let mut token = HANDLE::default();
         OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &mut token).map_err(err)?;
+        let token = owned(token);
         let mut primary = HANDLE::default();
-        let dup = DuplicateTokenEx(token, TOKEN_ALL_ACCESS, None, SecurityImpersonation, TokenPrimary, &mut primary);
-        let _ = CloseHandle(token);
-        dup.map_err(err)?;
-        SetTokenInformation(primary, TokenSessionId, (&session as *const u32).cast(), 4).map_err(err)?;
+        DuplicateTokenEx(raw(&token), TOKEN_ALL_ACCESS, None, SecurityImpersonation, TokenPrimary, &mut primary).map_err(err)?;
+        let primary = owned(primary);
+        drop(token);
+        SetTokenInformation(raw(&primary), TokenSessionId, (&session as *const u32).cast(), 4).map_err(err)?;
 
         let sa = SECURITY_ATTRIBUTES {
             nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
@@ -199,9 +233,11 @@ fn spawn(session: u32, inbox: mpsc::Sender<Vec<u8>>) -> io::Result<Child> {
         };
         let (mut in_read, mut in_write, mut out_read, mut out_write) = (HANDLE::default(), HANDLE::default(), HANDLE::default(), HANDLE::default());
         CreatePipe(&mut in_read, &mut in_write, Some(&sa), 0).map_err(err)?;
+        let (in_read, in_write) = (owned(in_read), owned(in_write));
         CreatePipe(&mut out_read, &mut out_write, Some(&sa), 0).map_err(err)?;
-        SetHandleInformation(in_write, HANDLE_FLAG_INHERIT.0, Default::default()).map_err(err)?;
-        SetHandleInformation(out_read, HANDLE_FLAG_INHERIT.0, Default::default()).map_err(err)?;
+        let (out_read, out_write) = (owned(out_read), owned(out_write));
+        SetHandleInformation(raw(&in_write), HANDLE_FLAG_INHERIT.0, Default::default()).map_err(err)?;
+        SetHandleInformation(raw(&out_read), HANDLE_FLAG_INHERIT.0, Default::default()).map_err(err)?;
 
         let exe = std::env::current_exe()?;
         let exe_w = super::wide(&exe.to_string_lossy());
@@ -211,15 +247,15 @@ fn spawn(session: u32, inbox: mpsc::Sender<Vec<u8>>) -> io::Result<Child> {
             cb: std::mem::size_of::<STARTUPINFOW>() as u32,
             lpDesktop: PWSTR(desktop.as_mut_ptr()),
             dwFlags: STARTF_USESTDHANDLES,
-            hStdInput: in_read,
-            hStdOutput: out_write,
+            hStdInput: raw(&in_read),
+            hStdOutput: raw(&out_write),
             // Not the output pipe: log lines would corrupt the framed messages.
             hStdError: HANDLE::default(),
             ..Default::default()
         };
         let mut pi = PROCESS_INFORMATION::default();
-        let created = CreateProcessAsUserW(
-            Some(primary),
+        CreateProcessAsUserW(
+            Some(raw(&primary)),
             PCWSTR(exe_w.as_ptr()),
             Some(PWSTR(cmdline.as_mut_ptr())),
             None,
@@ -230,14 +266,13 @@ fn spawn(session: u32, inbox: mpsc::Sender<Vec<u8>>) -> io::Result<Child> {
             PCWSTR::null(),
             &si,
             &mut pi,
-        );
-        let _ = CloseHandle(primary);
-        let _ = CloseHandle(in_read);
-        let _ = CloseHandle(out_write);
-        created.map_err(err)?;
+        )
+        .map_err(err)?;
+        // The child has its ends now; with ours closed, each side sees the other go away.
+        drop((primary, in_read, out_write));
         let _ = CloseHandle(pi.hThread);
 
-        let stdout = File::from_raw_handle(out_read.0 as _);
+        let stdout = File::from(out_read);
         std::thread::spawn(move || {
             let mut reader = BufReader::new(stdout);
             while let Ok(Some(frame)) = crate::ipc::read_frame(&mut reader) {
@@ -246,7 +281,16 @@ fn spawn(session: u32, inbox: mpsc::Sender<Vec<u8>>) -> io::Result<Child> {
                 }
             }
         });
-        Ok(Child { process: pi.hProcess, session, stdin: File::from_raw_handle(in_write.0 as _) })
+        let mut stdin = File::from(in_write);
+        let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(CHILD_QUEUE);
+        std::thread::spawn(move || {
+            for frame in rx {
+                if stdin.write_all(&frame).and_then(|()| stdin.flush()).is_err() {
+                    break;
+                }
+            }
+        });
+        Ok(Child { process: pi.hProcess, session, stdin: tx, started: Instant::now() })
     }
 }
 
@@ -254,11 +298,18 @@ impl Sessions for SessionSpawner {
     fn send(&mut self, msg: &Message<'_>) -> bool {
         self.ensure();
         let Some(c) = self.child.as_mut() else { return false };
-        if crate::ipc::write_message(&mut c.stdin, msg).is_err() {
-            self.kill();
-            return false;
+        let Ok(frame) = crate::ipc::frame(msg) else { return false };
+        match c.stdin.try_send(frame) {
+            Ok(()) => true,
+            Err(mpsc::TrySendError::Full(_)) => {
+                log::debug!("the session helper is behind; a message to it was dropped");
+                true
+            }
+            Err(mpsc::TrySendError::Disconnected(_)) => {
+                self.kill();
+                false
+            }
         }
-        true
     }
 
     fn drain(&mut self) -> Vec<Vec<u8>> {

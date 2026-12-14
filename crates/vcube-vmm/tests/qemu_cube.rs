@@ -17,7 +17,7 @@ fn qemu_sees_the_cube_device() {
     let cube_sock = dir.join("cube.sock");
     let qmp_sock = dir.join("qmp.sock");
     let (device, _host, _events) = cube_device::new(pci::SHM_MIN_SIZE, cube_protocol::features::ALL).unwrap();
-    cube_device::serve(&cube_sock, device).unwrap();
+    let _server = cube_device::serve(&cube_sock, device).unwrap();
 
     let accel = if std::path::Path::new("/dev/kvm").exists() { "kvm" } else { "tcg" };
     let mut qemu = Command::new("qemu-system-x86_64")

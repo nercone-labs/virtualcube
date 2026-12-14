@@ -5,11 +5,15 @@ use std::path::PathBuf;
 use std::process::Command;
 use vcube_core::host::pci::{self, PassthroughProblem, PciAddress};
 
-/// Where the helper is: beside this executable (a build tree or a tarball) or where the
-/// packages install it (the polkit policy names that path).
+/// Where the helper is: beside this executable (a build tree), in `../libexec/virtualcube`
+/// from it (an installation under any prefix; the polkit policy names that path), or where
+/// packages install it.
 pub fn helper_path() -> Option<PathBuf> {
-    let beside = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join("vcube-helper")));
-    beside.into_iter().chain(["/usr/libexec/virtualcube/vcube-helper".into(), "/usr/local/libexec/virtualcube/vcube-helper".into()]).find(|p| p.is_file())
+    // Without `..`: pkexec matches the path against the policy's as written.
+    let bin = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.to_owned()));
+    let near =
+        bin.iter().flat_map(|bin| [Some(bin.join("vcube-helper")), bin.parent().map(|prefix| prefix.join("libexec/virtualcube/vcube-helper"))]).flatten();
+    near.chain(["/usr/libexec/virtualcube/vcube-helper".into(), "/usr/local/libexec/virtualcube/vcube-helper".into()]).find(|p| p.is_file())
 }
 
 /// Runs the helper with `args` as root, asking for authorization.

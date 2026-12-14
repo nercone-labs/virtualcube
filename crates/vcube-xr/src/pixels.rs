@@ -40,6 +40,15 @@ pub fn convert(src: &[u8], src_w: u32, src_h: u32, dst: &mut [u8], dst_w: u32, d
         return;
     }
     let same = sw == dw && sh == dh;
+    if same && !rgba {
+        // The common case, a BGRA image of the screen's size: a plain copy, then alpha.
+        let n = sw * sh * 4;
+        dst[..n].copy_from_slice(&src[..n]);
+        for px in dst[..n].as_chunks_mut::<4>().0 {
+            px[3] = 255;
+        }
+        return;
+    }
     for y in 0..dh {
         let sy = if same { y } else { y * sh / dh };
         let src_row = &src[sy * sw * 4..(sy + 1) * sw * 4];

@@ -113,9 +113,10 @@ pub fn list_in(root: &Path, ids: &PciIds) -> Vec<PciDevice> {
     out
 }
 
-/// Every PCI device of the host.
+/// Every PCI device of the host. The ID database is read once per process.
 pub fn list() -> Vec<PciDevice> {
-    list_in(Path::new("/sys/bus/pci/devices"), &PciIds::load())
+    static IDS: std::sync::OnceLock<PciIds> = std::sync::OnceLock::new();
+    list_in(Path::new("/sys/bus/pci/devices"), IDS.get_or_init(PciIds::load))
 }
 
 /// The devices of an IOMMU group: passing one through passes them all.
@@ -165,12 +166,13 @@ pub struct PciIds {
 }
 
 impl PciIds {
-    /// Reads the database from where distributions keep it, or an empty one.
+    /// Reads the database from where distributions keep it, or an empty one (names then
+    /// show as IDs). A name that is not UTF-8 is read lossily rather than losing them all.
     pub fn load() -> Self {
-        ["/usr/share/hwdata/pci.ids", "/usr/share/misc/pci.ids", "/usr/share/pci.ids"]
+        ["/usr/share/hwdata/pci.ids", "/usr/share/misc/pci.ids", "/usr/share/pci.ids", "/usr/local/share/hwdata/pci.ids", "/usr/local/share/pci.ids"]
             .iter()
-            .find_map(|p| std::fs::read_to_string(p).ok())
-            .map(|text| Self::parse(&text))
+            .find_map(|p| std::fs::read(p).ok())
+            .map(|bytes| Self::parse(&String::from_utf8_lossy(&bytes)))
             .unwrap_or_default()
     }
 

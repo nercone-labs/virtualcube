@@ -7,6 +7,7 @@ use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// An asynchronous event of QEMU: `SHUTDOWN`, `RESET`, `STOP`, `RESUME`, `DEVICE_DELETED`...
@@ -34,8 +35,13 @@ type Pending = Arc<Mutex<HashMap<u64, crossbeam_channel::Sender<Result<Value, Qm
 pub struct Qmp {
     writer: Mutex<UnixStream>,
     pending: Pending,
+    /// Set by the reader when the connection ends, before it fails the pending commands.
+    closed: Arc<AtomicBool>,
     next_id: Mutex<u64>,
 }
+
+/// How long a command waits for its answer.
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(30);
 
 impl Qmp {
     /// Connects, retrying until `timeout` while QEMU creates the socket, and negotiates
@@ -51,16 +57,25 @@ impl Qmp {
                 Err(e) => return Err(e.into()),
             }
         };
+        // A QEMU that stops answering must not hang the caller: the greeting is awaited until
+        // the deadline, and writes give up after a while (commands are short lines).
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now()).max(Duration::from_millis(100));
+        stream.set_read_timeout(Some(remaining))?;
+        stream.set_write_timeout(Some(Duration::from_secs(5)))?;
         let mut reader = BufReader::new(stream.try_clone()?);
         let mut greeting = String::new();
-        reader.read_line(&mut greeting)?;
+        reader.read_line(&mut greeting).map_err(|e| if e.kind() == io::ErrorKind::WouldBlock { QmpError::Timeout } else { e.into() })?;
         if !greeting.contains("\"QMP\"") {
             return Err(QmpError::Io(io::Error::new(io::ErrorKind::InvalidData, "not a QMP greeting")));
         }
+        // The timeout belongs to the socket, which both halves share: events may be far apart.
+        reader.get_ref().set_read_timeout(None)?;
         let pending: Pending = Arc::default();
+        let closed = Arc::new(AtomicBool::new(false));
         let (events_tx, events) = crossbeam_channel::unbounded();
         {
             let pending = pending.clone();
+            let closed = closed.clone();
             std::thread::Builder::new().name("qmp-reader".into()).spawn(move || {
                 let mut line = String::new();
                 loop {
@@ -84,18 +99,24 @@ impl Qmp {
                         let _ = tx.send(result);
                     }
                 }
+                closed.store(true, Ordering::SeqCst);
                 for (_, tx) in pending.lock().drain() {
                     let _ = tx.send(Err(QmpError::Closed));
                 }
             })?;
         }
-        let qmp = Self { writer: Mutex::new(stream), pending, next_id: Mutex::new(1) };
+        let qmp = Self { writer: Mutex::new(stream), pending, closed, next_id: Mutex::new(1) };
         qmp.execute("qmp_capabilities", Value::Null)?;
         Ok((qmp, events))
     }
 
     /// Runs a command and returns its result.
     pub fn execute(&self, command: &str, arguments: Value) -> Result<Value, QmpError> {
+        self.execute_with_timeout(command, arguments, ANSWER_TIMEOUT)
+    }
+
+    /// Runs a command and returns its result, waiting up to `timeout` for it.
+    pub fn execute_with_timeout(&self, command: &str, arguments: Value, timeout: Duration) -> Result<Value, QmpError> {
         let id = {
             let mut next = self.next_id.lock();
             *next += 1;
@@ -103,6 +124,12 @@ impl Qmp {
         };
         let (tx, rx) = crossbeam_channel::bounded(1);
         self.pending.lock().insert(id, tx);
+        // The reader sets `closed` before it fails what is pending: a command inserted after
+        // that is failed here instead of waiting out its timeout.
+        if self.closed.load(Ordering::SeqCst) {
+            self.pending.lock().remove(&id);
+            return Err(QmpError::Closed);
+        }
         let mut msg = json!({"execute": command, "id": id});
         if !arguments.is_null() {
             msg["arguments"] = arguments;
@@ -113,7 +140,7 @@ impl Qmp {
             self.pending.lock().remove(&id);
             return Err(e.into());
         }
-        match rx.recv_timeout(Duration::from_secs(30)) {
+        match rx.recv_timeout(timeout) {
             Ok(result) => result,
             Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
                 self.pending.lock().remove(&id);

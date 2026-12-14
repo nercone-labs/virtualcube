@@ -5425,6 +5425,7 @@ dependencies = [
 name = "vcube-helper"
 version = "0.0.2"
 dependencies = [
+ "libc",
  "vcube-core",
 ]
 
@@ -5453,7 +5454,6 @@ dependencies = [
  "openxr",
  "serde_json",
  "thiserror 2.0.21",
- "vcube-vmm",
 ]
 
 [[package]]
@@ -5468,12 +5468,16 @@ version = "0.0.2"
 dependencies = [
  "crossbeam-channel",
  "cube-protocol",
+ "dirs 7.0.0",
  "env_logger",
  "gpui",
  "gpui_platform",
  "image",
  "log",
+ "parking_lot 0.13.0",
+ "serde",
  "smallvec",
+ "toml 1.2.3+spec-1.1.0",
  "unicode-segmentation",
  "uuid",
  "vcube-core",

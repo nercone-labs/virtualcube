@@ -6,7 +6,7 @@ use crate::{XrError, pixels, pose};
 use ash::vk::{self, Handle};
 use openxr as xr;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -40,25 +40,17 @@ pub enum ViewerState {
 }
 
 /// What the viewer shows: anything that has a BGRA framebuffer and a generation counter.
+///
+/// The viewer calls both from its own thread, at most once or twice per headset frame and
+/// only when the generation changed; `with_frame` should hold whatever lock guards the
+/// picture only for the call. A frame whose pixels are fewer than `width * height * 4`
+/// bytes, or that is empty, is skipped.
 pub trait FrameSource: Send + Sync + 'static {
     /// Increments whenever the picture changes.
     fn generation(&self) -> u64;
     /// Calls `f` with (width, height, BGRA pixels, `width * 4` bytes a row), or does nothing
     /// when there is no picture yet.
     fn with_frame(&self, f: &mut dyn FnMut(u32, u32, &[u8]));
-}
-
-impl FrameSource for vcube_vmm::rfb::Display {
-    fn generation(&self) -> u64 {
-        self.generation.load(Ordering::SeqCst)
-    }
-
-    fn with_frame(&self, f: &mut dyn FnMut(u32, u32, &[u8])) {
-        let fb = self.framebuffer.lock();
-        if fb.width > 0 && fb.height > 0 {
-            f(fb.width, fb.height, &fb.pixels);
-        }
-    }
 }
 
 struct Shared {
@@ -68,9 +60,9 @@ struct Shared {
 
 impl Shared {
     fn set(&self, state: ViewerState) {
-        if let Ok(mut s) = self.state.lock() {
-            *s = state;
-        }
+        // A poisoned lock still holds a state to replace.
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        *s = state;
     }
 }
 
@@ -78,6 +70,8 @@ impl Shared {
 pub struct Viewer {
     shared: Arc<Shared>,
     thread: Mutex<Option<JoinHandle<()>>>,
+    /// Closed (its sender dropped) when the thread ends.
+    done: Mutex<Option<mpsc::Receiver<()>>>,
 }
 
 impl Viewer {
@@ -87,34 +81,48 @@ impl Viewer {
         let shared = Arc::new(Shared { state: Mutex::new(ViewerState::Starting), stop: AtomicBool::new(false) });
         let s = shared.clone();
         let app_name = app_name.to_owned();
+        let (done_tx, done_rx) = mpsc::channel::<()>();
         let thread = std::thread::Builder::new()
             .name("openxr-viewer".into())
             .spawn(move || {
-                let result = run(&s, source.as_ref(), &app_name, options);
-                if let Err(e) = &result {
+                let _done = done_tx;
+                // A panic (in the runtime's callbacks, the frame source, or here) ends the
+                // viewer like an error, instead of leaving it "running" forever.
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&s, source.as_ref(), &app_name, options)));
+                let error = match result {
+                    Ok(Ok(())) => None,
+                    Ok(Err(e)) => Some(e.to_string()),
+                    Err(panic) => {
+                        let what = panic.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| panic.downcast_ref::<String>().cloned()).unwrap_or_default();
+                        Some(format!("the viewer failed: {what}"))
+                    }
+                };
+                if let Some(e) = &error {
                     log::warn!("VR viewer: {e}");
                 }
-                s.set(ViewerState::Stopped { error: result.err().map(|e| e.to_string()) });
+                s.set(ViewerState::Stopped { error });
             })
             .map_err(|e| shared.set(ViewerState::Stopped { error: Some(format!("cannot start the viewer's thread: {e}")) }))
             .ok();
-        Self { shared, thread: Mutex::new(thread) }
+        Self { shared, thread: Mutex::new(thread), done: Mutex::new(Some(done_rx)) }
     }
 
     pub fn state(&self) -> ViewerState {
-        self.shared.state.lock().map(|s| s.clone()).unwrap_or(ViewerState::Stopped { error: None })
+        self.shared.state.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// Ends the session (the thread asks the runtime to exit it) and waits up to about two
     /// seconds for the thread; a runtime that does not answer is left to finish on its own.
     pub fn stop(&self) {
         self.shared.stop.store(true, Ordering::SeqCst);
-        let Some(handle) = self.thread.lock().ok().and_then(|mut t| t.take()) else { return };
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while !handle.is_finished() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        if handle.is_finished() {
+        let Some(handle) = self.thread.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
+        let done = self.done.lock().unwrap_or_else(|e| e.into_inner()).take();
+        // The thread drops its sender when it ends: recv then reports the disconnection.
+        let finished = match done {
+            Some(rx) => !matches!(rx.recv_timeout(Duration::from_secs(2)), Err(mpsc::RecvTimeoutError::Timeout)),
+            None => handle.is_finished(),
+        };
+        if finished {
             let _ = handle.join();
         } else {
             log::warn!("VR viewer: the OpenXR runtime did not end the session in time");
@@ -267,7 +275,10 @@ impl Surface {
     fn upload(&mut self, gpu: &Gpu) -> Result<(), XrError> {
         let index = self.swapchain.acquire_image().map_err(XrError::xr("acquiring a swapchain image"))?;
         self.swapchain.wait_image(xr::Duration::INFINITE).map_err(XrError::xr("waiting for a swapchain image"))?;
-        let image = self.images[index as usize];
+        let Some(&image) = self.images.get(index as usize) else {
+            let _ = self.swapchain.release_image();
+            return Err(XrError::Unsupported(format!("the OpenXR runtime gave image {index} of {}", self.images.len())));
+        };
         let range =
             vk::ImageSubresourceRange { aspect_mask: vk::ImageAspectFlags::COLOR, base_mip_level: 0, level_count: 1, base_array_layer: 0, layer_count: 1 };
         let d = &gpu.device;
@@ -502,6 +513,7 @@ fn run(shared: &Shared, source: &dyn FrameSource, app_name: &str, options: Viewe
     let mut events = xr::EventDataBuffer::new();
     let mut running = false;
     let mut exit_requested: Option<Instant> = None;
+    let mut lost: Option<&'static str> = None;
 
     'frames: loop {
         if shared.stop.load(Ordering::SeqCst) {
@@ -523,6 +535,8 @@ fn run(shared: &Shared, source: &dyn FrameSource, app_name: &str, options: Viewe
         while let Some(event) = instance.poll_event(&mut events).map_err(XrError::xr("reading events"))? {
             match event {
                 xr::Event::SessionStateChanged(e) => match e.state() {
+                    // Not begun again once the viewer is asked to stop.
+                    xr::SessionState::READY if exit_requested.is_some() => break 'frames,
                     xr::SessionState::READY => {
                         session.begin(VIEW_TYPE).map_err(XrError::xr("beginning the session"))?;
                         running = true;
@@ -531,11 +545,23 @@ fn run(shared: &Shared, source: &dyn FrameSource, app_name: &str, options: Viewe
                     xr::SessionState::STOPPING => {
                         session.end().map_err(XrError::xr("ending the session"))?;
                         running = false;
+                        // The runtime paused the session (the headset was taken off or the
+                        // runtime switched apps); it may become ready again.
+                        if exit_requested.is_none() {
+                            shared.set(ViewerState::Starting);
+                        }
                     }
-                    xr::SessionState::EXITING | xr::SessionState::LOSS_PENDING => break 'frames,
+                    xr::SessionState::EXITING => break 'frames,
+                    xr::SessionState::LOSS_PENDING => {
+                        lost = Some("the OpenXR runtime lost the session (was the headset disconnected?)");
+                        break 'frames;
+                    }
                     _ => {}
                 },
-                xr::Event::InstanceLossPending(_) => break 'frames,
+                xr::Event::InstanceLossPending(_) => {
+                    lost = Some("the OpenXR runtime stopped");
+                    break 'frames;
+                }
                 _ => {}
             }
         }
@@ -564,31 +590,38 @@ fn run(shared: &Shared, source: &dyn FrameSource, app_name: &str, options: Viewe
         // Copy the screen when it changed, making a new swapchain when its size did.
         let generation = source.generation();
         if generation != drawn_generation {
-            let mut size = None;
-            source.with_frame(&mut |w, h, _| size = Some((w, h)));
-            if let Some(size) = size {
-                if surface.as_ref().is_none_or(|s| s.source != size) {
+            // In one call when the size is the surface's; else the size is read, the surface
+            // made for it, and the picture read again.
+            let mut resized = None;
+            let mut copied = false;
+            for _ in 0..2 {
+                if let Some(size) = resized.take() {
                     // The old swapchain goes before the new one is made.
                     drop(surface.take());
                     surface = Some(Surface::new(&gpu, &session, format, size, max)?);
                 }
-                if let Some(s) = surface.as_mut() {
-                    let (dw, dh, rgba) = (s.width, s.height, s.rgba);
-                    let mut copied = false;
-                    let staging = s.staging();
-                    source.with_frame(&mut |w, h, px| {
-                        // The size may have changed since it was read; the next generation
-                        // brings the new one.
-                        if (w, h) == size {
-                            pixels::convert(px, w, h, staging, dw, dh, rgba);
+                let mut target = surface.as_mut();
+                source.with_frame(&mut |w, h, px| {
+                    if w == 0 || h == 0 || px.len() < w as usize * h as usize * 4 {
+                        return;
+                    }
+                    match target.as_deref_mut() {
+                        Some(s) if s.source == (w, h) => {
+                            let (dw, dh, rgba) = (s.width, s.height, s.rgba);
+                            pixels::convert(px, w, h, s.staging(), dw, dh, rgba);
                             copied = true;
                         }
-                    });
-                    if copied {
-                        s.upload(&gpu)?;
+                        _ => resized = Some((w, h)),
                     }
+                });
+                if resized.is_none() {
+                    break;
                 }
             }
+            if copied && let Some(s) = surface.as_mut() {
+                s.upload(&gpu)?;
+            }
+            // A size that changed again in between comes with the next generation.
             drawn_generation = generation;
         }
 
@@ -622,7 +655,10 @@ fn run(shared: &Shared, source: &dyn FrameSource, app_name: &str, options: Viewe
     drop((view, local, stream, waiter, session));
     drop(gpu);
     drop(instance);
-    Ok(())
+    match lost {
+        Some(why) => Err(XrError::Unsupported(why.into())),
+        None => Ok(()),
+    }
 }
 
 #[cfg(test)]

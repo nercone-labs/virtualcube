@@ -28,7 +28,8 @@ const HEADER: usize = 16;
 const FLAG_REPLY: u32 = 1;
 const FLAG_NO_REPLY: u32 = 1 << 4;
 const FLAG_ERROR: u32 = 1 << 5;
-/// The largest message accepted, and the largest region read or write.
+/// The largest region read or write. A message may be up to 64 bytes longer: its header
+/// and the access's own.
 const MAX_MESSAGE: usize = 1 << 20;
 const MAX_FDS: usize = 16;
 
@@ -226,9 +227,9 @@ const CAPABILITIES: &str = r#"{"capabilities":{"max_msg_fds":16,"max_data_xfer_s
 
 /// Serves `device` on one connection until QEMU closes it.
 pub fn serve(mut sock: UnixStream, device: &mut dyn Device) -> io::Result<()> {
-    while let Some(req) = receive(&mut sock)? {
+    while let Some(mut req) = receive(&mut sock)? {
         let no_reply = req.flags & FLAG_NO_REPLY != 0;
-        let (result, fd) = handle(device, &req);
+        let (result, fd) = handle(device, &mut req);
         if no_reply {
             if let Err(e) = result {
                 log::warn!("vfio-user command {} failed: {e}", req.command);
@@ -246,7 +247,8 @@ pub fn serve(mut sock: UnixStream, device: &mut dyn Device) -> io::Result<()> {
     Ok(())
 }
 
-fn handle(device: &mut dyn Device, req: &Request) -> (io::Result<Vec<u8>>, Option<RawFd>) {
+fn handle(device: &mut dyn Device, req: &mut Request) -> (io::Result<Vec<u8>>, Option<RawFd>) {
+    let fds = std::mem::take(&mut req.fds);
     let b = &req.body;
     match req.command {
         cmd::VERSION => {
@@ -324,7 +326,7 @@ fn handle(device: &mut dyn Device, req: &Request) -> (io::Result<Vec<u8>>, Optio
             });
             (result, None)
         }
-        cmd::DEVICE_SET_IRQS => (set_irqs(device, b, &req.fds).map(|_| Vec::new()), None),
+        cmd::DEVICE_SET_IRQS => (set_irqs(device, b, fds).map(|_| Vec::new()), None),
         cmd::REGION_READ => {
             let result = (|| {
                 let offset = le_u64(b, 0)?;
@@ -359,11 +361,16 @@ fn handle(device: &mut dyn Device, req: &Request) -> (io::Result<Vec<u8>>, Optio
     }
 }
 
-fn set_irqs(device: &mut dyn Device, b: &[u8], fds: &[OwnedFd]) -> io::Result<()> {
+fn set_irqs(device: &mut dyn Device, b: &[u8], fds: Vec<OwnedFd>) -> io::Result<()> {
     let flags = le_u32(b, 4)?;
     let index = le_u32(b, 8)?;
     let start = le_u32(b, 12)?;
     let count = le_u32(b, 16)?;
+    // The range must lie within the index's vectors, and each descriptor have one.
+    let vectors = if index < irq::COUNT { device.irq_info(index).count } else { 0 };
+    if start.checked_add(count).is_none_or(|end| end > vectors) || fds.len() > count as usize {
+        return Err(io::Error::from_raw_os_error(libc::EINVAL));
+    }
     let action = if flags & IRQ_SET_ACTION_MASK != 0 {
         IrqAction::Mask
     } else if flags & IRQ_SET_ACTION_UNMASK != 0 {
@@ -372,7 +379,7 @@ fn set_irqs(device: &mut dyn Device, b: &[u8], fds: &[OwnedFd]) -> io::Result<()
         return Err(invalid("no interrupt action"));
     } else if flags & IRQ_SET_DATA_EVENTFD != 0 {
         // One descriptor per vector; QEMU sends none to disconnect the range.
-        let mut list: Vec<Option<OwnedFd>> = fds.iter().map(|fd| fd.try_clone().ok()).collect();
+        let mut list: Vec<Option<OwnedFd>> = fds.into_iter().map(Some).collect();
         list.resize_with(count as usize, || None);
         IrqAction::SetEventFds(list)
     } else if flags & IRQ_SET_DATA_BOOL != 0 {
@@ -497,6 +504,16 @@ mod tests {
         set.extend_from_slice(&[1, 0]);
         request(&mut client, 6, cmd::DEVICE_SET_IRQS, 0, &set);
         reply(&mut client);
+
+        // Vectors beyond the index's are refused, however many are asked for.
+        let mut set = Vec::new();
+        for v in [20u32, IRQ_SET_DATA_NONE | IRQ_SET_ACTION_TRIGGER, irq::MSIX, 1, u32::MAX] {
+            set.extend_from_slice(&v.to_le_bytes());
+        }
+        request(&mut client, 9, cmd::DEVICE_SET_IRQS, 0, &set);
+        let (_, flags, error, _) = reply(&mut client);
+        assert!(flags & FLAG_ERROR != 0);
+        assert_eq!(error as i32, libc::EINVAL);
 
         request(&mut client, 7, 99, 0, &[]);
         let (_, flags, error, _) = reply(&mut client);

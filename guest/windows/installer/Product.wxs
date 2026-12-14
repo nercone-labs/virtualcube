@@ -27,7 +27,8 @@
                         Type="ownProcess" Start="auto" ErrorControl="normal" Arguments="service" Account="LocalSystem">
           <util:ServiceConfig FirstFailureActionType="restart" SecondFailureActionType="restart" ThirdFailureActionType="restart" RestartServiceDelayInSeconds="5" />
         </ServiceInstall>
-        <ServiceControl Id="CubeAgentControl" Name="CubeAgent" Start="install" Stop="both" Remove="uninstall" Wait="no" />
+        <!-- Wait for the service to stop, so that its files are free to replace on an upgrade. -->
+        <ServiceControl Id="CubeAgentControl" Name="CubeAgent" Start="install" Stop="both" Remove="uninstall" Wait="yes" />
       </Component>
     </ComponentGroup>
 
@@ -46,7 +47,12 @@
          agent waits for the device, so the order of the two does not matter. -->
     <SetProperty Id="InstallDriver" Value="&quot;[System64Folder]pnputil.exe&quot; /add-driver &quot;[DRIVERFOLDER]cubepci.inf&quot; /install" Before="InstallDriver" Sequence="execute" />
     <CustomAction Id="InstallDriver" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="ignore" />
-    <SetProperty Id="RemoveDriver" Value="&quot;[System64Folder]pnputil.exe&quot; /delete-driver cubepci.inf /uninstall /force" Before="RemoveDriver" Sequence="execute" />
+    <!-- pnputil /delete-driver takes the driver store's name of the package (oemNN.inf), not
+         cubepci.inf: PowerShell finds it. The command, base64 of UTF-16LE (so that MSI does not
+         read its braces), is:
+           Get-WindowsDriver -Online | Where-Object { $_.OriginalFileName -like "*\cubepci.inf" } |
+             ForEach-Object { & "$env:SystemRoot\System32\pnputil.exe" /delete-driver $_.Driver /uninstall /force } -->
+    <SetProperty Id="RemoveDriver" Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand RwBlAHQALQBXAGkAbgBkAG8AdwBzAEQAcgBpAHYAZQByACAALQBPAG4AbABpAG4AZQAgAHwAIABXAGgAZQByAGUALQBPAGIAagBlAGMAdAAgAHsAIAAkAF8ALgBPAHIAaQBnAGkAbgBhAGwARgBpAGwAZQBOAGEAbQBlACAALQBsAGkAawBlACAAIgAqAFwAYwB1AGIAZQBwAGMAaQAuAGkAbgBmACIAIAB9ACAAfAAgAEYAbwByAEUAYQBjAGgALQBPAGIAagBlAGMAdAAgAHsAIAAmACAAIgAkAGUAbgB2ADoAUwB5AHMAdABlAG0AUgBvAG8AdABcAFMAeQBzAHQAZQBtADMAMgBcAHAAbgBwAHUAdABpAGwALgBlAHgAZQAiACAALwBkAGUAbABlAHQAZQAtAGQAcgBpAHYAZQByACAAJABfAC4ARAByAGkAdgBlAHIAIAAvAHUAbgBpAG4AcwB0AGEAbABsACAALwBmAG8AcgBjAGUAIAB9AA==" Before="RemoveDriver" Sequence="execute" />
     <CustomAction Id="RemoveDriver" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="ignore" />
 
     <InstallExecuteSequence>

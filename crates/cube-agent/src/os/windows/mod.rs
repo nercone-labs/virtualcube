@@ -12,15 +12,20 @@ use crate::link::Transport;
 use cube_protocol::features;
 use cube_protocol::message::{OsFamily, PowerAction, gpu_api};
 use std::io;
-use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
+use windows::Win32::Foundation::{CloseHandle, ERROR_BUFFER_OVERFLOW, FILETIME, HANDLE, LUID, SYSTEMTIME};
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIFactory1};
 use windows::Win32::NetworkManagement::IpHelper::{
     GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST, GetAdaptersAddresses, IP_ADAPTER_ADDRESSES_LH,
 };
 use windows::Win32::Networking::WinSock::{AF_INET, AF_INET6, AF_UNSPEC, SOCKADDR_IN, SOCKADDR_IN6};
+use windows::Win32::Security::{
+    AdjustTokenPrivileges, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW, SE_PRIVILEGE_ENABLED, SE_SHUTDOWN_NAME, SE_SYSTEMTIME_NAME, TOKEN_ADJUST_PRIVILEGES,
+    TOKEN_PRIVILEGES, TOKEN_QUERY,
+};
 use windows::Win32::System::Power::SetSuspendState;
 use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
 use windows::Win32::System::SystemInformation::{ComputerNameDnsHostname, GetComputerNameExW, GetSystemDirectoryW, SetSystemTime};
+use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows::Win32::System::Time::FileTimeToSystemTime;
 use windows::core::{HSTRING, PCWSTR, PWSTR};
 
@@ -56,15 +61,28 @@ fn registry_string(key: &str, value: &str) -> Option<String> {
 
 fn addresses() -> String {
     let mut out = Vec::new();
-    let mut size = 16 * 1024u32;
-    let mut buf = vec![0u8; size as usize];
-    // SAFETY: the buffer is `size` bytes and aligned for the structures (Vec<u8> from the
-    // global allocator is at least 8-aligned for this size); the list is read before it is freed.
-    unsafe {
-        let flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
-        if GetAdaptersAddresses(AF_UNSPEC.0 as u32, flags, None, Some(buf.as_mut_ptr().cast()), &mut size) != 0 {
-            return String::new();
+    let flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+    // u64s, so the buffer is aligned for the structures. Adapters can come and go between the
+    // call that says how much room they need and the next, so the size is asked a few times.
+    let mut buf = vec![0u64; 2048];
+    let mut found = false;
+    for _ in 0..3 {
+        let mut size = (buf.len() * 8) as u32;
+        // SAFETY: the buffer is `size` bytes.
+        let r = unsafe { GetAdaptersAddresses(AF_UNSPEC.0 as u32, flags, None, Some(buf.as_mut_ptr().cast()), &mut size) };
+        if r == ERROR_BUFFER_OVERFLOW.0 {
+            buf = vec![0u64; (size as usize).div_ceil(8)];
+            continue;
         }
+        found = r == 0;
+        break;
+    }
+    if !found {
+        return String::new();
+    }
+    // SAFETY: GetAdaptersAddresses filled the buffer with a list of adapters (each pointer
+    // null or pointing into the buffer), which lives until the end of the function.
+    unsafe {
         let mut adapter = buf.as_ptr() as *const IP_ADAPTER_ADDRESSES_LH;
         while !adapter.is_null() {
             let mut unicast = (*adapter).FirstUnicastAddress;
@@ -112,7 +130,9 @@ fn system_dll(name: &str) -> bool {
     let mut dir = [0u16; 260];
     // SAFETY: the buffer.
     let n = unsafe { GetSystemDirectoryW(Some(&mut dir)) } as usize;
-    let dir = String::from_utf16_lossy(&dir[..n]);
+    // Zero on failure; larger than the buffer when it is too small (the size it needs).
+    let Some(dir) = dir.get(..n).filter(|d| !d.is_empty()) else { return false };
+    let dir = String::from_utf16_lossy(dir);
     if name.contains('*') {
         let prefix = name.trim_end_matches('*');
         std::fs::read_dir(&dir).map(|d| d.flatten().any(|e| e.file_name().to_string_lossy().to_lowercase().starts_with(prefix))).unwrap_or(false)
@@ -165,14 +185,40 @@ pub fn gpu_info() -> GpuInfo {
 }
 
 pub fn set_time(unix_nanos: i64) -> io::Result<()> {
-    // FILETIME counts 100 ns from 1601.
-    let ticks = (unix_nanos / 100 + 116_444_736_000_000_000) as u64;
+    // FILETIME counts 100 ns from 1601. The service only passes times between 2024 and 2200.
+    let ticks = u64::try_from(unix_nanos / 100 + 116_444_736_000_000_000).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "time before 1601"))?;
     let ft = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
     let mut st = SYSTEMTIME::default();
+    enable_privilege(SE_SYSTEMTIME_NAME);
     // SAFETY: valid structures.
     unsafe {
         FileTimeToSystemTime(&ft, &mut st).map_err(|e| io::Error::other(e.to_string()))?;
         SetSystemTime(&st).map_err(|e| io::Error::other(e.to_string()))
+    }
+}
+
+/// Slewing the clock (SetSystemTimeAdjustment) would fight the Windows Time service; small
+/// differences are left to it.
+pub fn slew_time(_delta_nanos: i64) -> io::Result<()> {
+    Err(io::Error::new(io::ErrorKind::Unsupported, "the Windows Time service slews the clock"))
+}
+
+/// Enables a privilege the service's token holds but may have disabled (LocalSystem has
+/// SeShutdownPrivilege, for one, disabled until asked for). Failures are left to the call
+/// that needs the privilege to report.
+fn enable_privilege(name: PCWSTR) {
+    // SAFETY: the token is opened and closed here; the structures are initialized.
+    unsafe {
+        let mut token = HANDLE::default();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &mut token).is_err() {
+            return;
+        }
+        let mut luid = LUID::default();
+        if LookupPrivilegeValueW(PCWSTR::null(), name, &mut luid).is_ok() {
+            let privileges = TOKEN_PRIVILEGES { PrivilegeCount: 1, Privileges: [LUID_AND_ATTRIBUTES { Luid: luid, Attributes: SE_PRIVILEGE_ENABLED }] };
+            let _ = AdjustTokenPrivileges(token, false, Some(&privileges), 0, None, None);
+        }
+        let _ = CloseHandle(token);
     }
 }
 
@@ -181,13 +227,20 @@ pub fn power(action: PowerAction) -> io::Result<()> {
         PowerAction::Shutdown => &["/s", "/t", "0", "/d", "p:0:0"],
         PowerAction::Reboot => &["/r", "/t", "0", "/d", "p:0:0"],
         PowerAction::Suspend => {
+            enable_privilege(SE_SHUTDOWN_NAME);
             // SAFETY: plain call.
             return if unsafe { SetSuspendState(0, 0, 0) } != 0 { Ok(()) } else { Err(io::Error::last_os_error()) };
         }
+        // The session helper locks the console; without one there is nothing to lock.
         PowerAction::LockScreen => return Ok(()),
     };
     let status = std::process::Command::new("shutdown.exe").args(args).status()?;
-    if status.success() { Ok(()) } else { Err(io::Error::other("shutdown.exe failed")) }
+    if status.success() { Ok(()) } else { Err(io::Error::other(format!("shutdown.exe failed ({status})"))) }
+}
+
+/// Whether this machine has a CUBE device with its driver (for `cube-agent probe`).
+pub fn probe() -> bool {
+    crate::transport::windows::WindowsTransport::open().is_ok()
 }
 
 /// The virtio-net driver (NetKVM) spreads its queues with RSS by itself.

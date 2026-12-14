@@ -1,10 +1,26 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+<?xml version="1.0" encoding="UTF-8"?>
+<svg id="_レイヤー_1" data-name="レイヤー 1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
   <defs>
-    <linearGradient id="top" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8fb0ff"/><stop offset="1" stop-color="#5b8cff"/></linearGradient>
+    <style>
+      .cls-1 {
+        fill: #0095ff;
+      }
+
+      .cls-2, .cls-3 {
+        fill: #fff;
+        stroke: #fff;
+        stroke-miterlimit: 10;
+        stroke-width: 32px;
+      }
+
+      .cls-3 {
+        opacity: .5;
+      }
+    </style>
   </defs>
-  <path d="M64 10 112 36 64 62 16 36Z" fill="url(#top)"/>
-  <path d="M16 36 64 62v56L16 92Z" fill="#3d63c9"/>
-  <path d="M112 36 64 62v56l48-26Z" fill="#2a4796"/>
-  <path d="M64 62v56" stroke="#1b2f66" stroke-width="2"/>
-  <rect x="78" y="70" width="22" height="14" rx="2" transform="skewY(-28) translate(0 46)" fill="#e6e9ef" opacity=".9"/>
+  <rect class="cls-1" width="1024" height="1024"/>
+  <g>
+    <path class="cls-3" d="M604,832h-184c-4.42,0-8-2.87-8-6.4v-153.6h200v153.6c0,3.53-3.58,6.4-8,6.4Z"/>
+    <rect class="cls-2" x="192" y="192" width="640" height="480" rx="8" ry="8"/>
+  </g>
 </svg>

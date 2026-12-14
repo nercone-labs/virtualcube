@@ -5,6 +5,8 @@
 //! cube-agent session    the helper in a user's desktop (Linux: started by the desktop's
 //!                       autostart; Windows: started by the service in the console session)
 //! cube-agent status     shows whether the device is there and what it offers
+//! cube-agent probe      exits with success when the device is there (for the systemd
+//!                       unit's ExecCondition)
 //! cube-agent install    Windows: registers the service (the MSI does this)
 //! cube-agent uninstall  Windows: removes it
 //! ```
@@ -19,7 +21,7 @@ mod transport;
 use std::process::ExitCode;
 
 fn usage() -> ExitCode {
-    eprintln!("usage: cube-agent service|session|status{}", if cfg!(windows) { "|install|uninstall" } else { "" });
+    eprintln!("usage: cube-agent service|session|status|probe{}", if cfg!(windows) { "|install|uninstall" } else { "" });
     ExitCode::FAILURE
 }
 
@@ -28,9 +30,9 @@ fn status() -> ExitCode {
         Ok(t) => {
             use cube_protocol::pci::reg;
             let version = t.read_reg(reg::VERSION);
-            let host = t.read_reg(reg::HOST_FEATURES_LO) as u64 | (t.read_reg(reg::HOST_FEATURES_HI) as u64) << 32;
-            let shm = t.read_reg(reg::SHM_SIZE_LO) as u64 | (t.read_reg(reg::SHM_SIZE_HI) as u64) << 32;
-            println!("CUBE device: protocol {}.{}", version >> 16, version & 0xFFFF);
+            let host = t.read_reg64(reg::HOST_FEATURES_LO);
+            let shm = t.read_reg64(reg::SHM_SIZE_LO);
+            println!("CUBE device: protocol {}.{}", cube_protocol::version_major(version), cube_protocol::version_minor(version));
             println!("host features: {host:#x}; this agent: {:#x}", os::FEATURES);
             println!("shared memory: {} MiB", shm >> 20);
             println!("driver status: {:#x}", t.read_reg(reg::STATUS));
@@ -45,25 +47,15 @@ fn status() -> ExitCode {
 
 #[cfg(target_os = "linux")]
 fn service_main() -> ExitCode {
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
-    let stop = Arc::new(AtomicBool::new(false));
-    for signal in [libc::SIGTERM, libc::SIGINT] {
-        // SAFETY: the handler only stores to an atomic.
-        unsafe { libc::signal(signal, on_signal as *const () as libc::sighandler_t) };
-    }
+    // Set by SIGTERM and SIGINT; the service checks it at least every tenth of a second.
     static STOP: AtomicBool = AtomicBool::new(false);
     extern "C" fn on_signal(_: libc::c_int) {
         STOP.store(true, Ordering::SeqCst);
     }
-    {
-        let stop = stop.clone();
-        std::thread::spawn(move || {
-            while !STOP.load(Ordering::SeqCst) {
-                std::thread::sleep(std::time::Duration::from_millis(200));
-            }
-            stop.store(true, Ordering::SeqCst);
-        });
+    for signal in [libc::SIGTERM, libc::SIGINT] {
+        // SAFETY: the handler only stores to an atomic, which is async-signal-safe.
+        unsafe { libc::signal(signal, on_signal as *const () as libc::sighandler_t) };
     }
     let mut sessions = match os::SessionServer::bind() {
         Ok(s) => s,
@@ -72,7 +64,7 @@ fn service_main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    service::run(stop, &mut sessions);
+    service::run(&STOP, &mut sessions);
     ExitCode::SUCCESS
 }
 
@@ -81,7 +73,11 @@ fn session_main() -> ExitCode {
     // The service may start after the desktop; keep trying.
     loop {
         match os::connect_service() {
-            Ok((r, w)) => session::run(r, w),
+            Ok((r, w)) => {
+                log::info!("connected to the service");
+                session::run(r, w);
+                log::info!("the service went away; reconnecting");
+            }
             Err(e) => log::debug!("service: {e}"),
         }
         std::thread::sleep(std::time::Duration::from_secs(5));
@@ -111,6 +107,13 @@ fn main() -> ExitCode {
         "service" => service_main(),
         "session" => session_main(),
         "status" => status(),
+        "probe" => {
+            if os::probe() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
         #[cfg(windows)]
         "install" => os::install_service(),
         #[cfg(windows)]

@@ -1,10 +1,10 @@
 //! Boots a machine with no disk (to the UEFI firmware's screen) through `Machine::start`, so
-//! the generated QEMU command line, the CUBE device, QMP and the display are all exercised.
+//! the generated QEMU command line, passt, the CUBE device, QMP and the display are all
+//! exercised.
 //! Needs QEMU, KVM and OVMF: `cargo test -p vcube-vmm -- --ignored`.
 
 #![cfg(target_os = "linux")]
 
-use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use vcube_core::config::*;
 use vcube_core::store::Store;
@@ -30,17 +30,20 @@ fn boots_to_firmware_screen() {
 
     // The firmware draws something that is not black.
     let deadline = Instant::now() + Duration::from_secs(30);
-    let display = machine.display.lock().clone().expect("display connected");
+    let display = machine.display.clone().expect("the machine has a display");
     loop {
-        {
-            let fb = display.framebuffer.lock();
-            if fb.width >= 640 && fb.pixels.as_chunks::<4>().0.iter().any(|p| p[0] > 16 || p[1] > 16 || p[2] > 16) {
-                break;
-            }
+        let lit = display.with_frame(|w, _, px| w >= 640 && px.as_chunks::<4>().0.iter().any(|p| p[0] > 16 || p[1] > 16 || p[2] > 16));
+        if lit {
+            break;
         }
-        assert!(Instant::now() < deadline, "no picture after 30 s (generation {})", display.generation.load(Ordering::SeqCst));
+        assert!(Instant::now() < deadline, "no picture after 30 s (generation {})", display.generation());
         std::thread::sleep(Duration::from_millis(200));
     }
+    assert!(display.qemu_connected());
+    assert!(machine.usage().memory > 0);
+    // QEMU's stream netdev shows its peer once it has connected to passt.
+    let net = machine.qmp.execute("human-monitor-command", serde_json::json!({"command-line": "info network"})).unwrap();
+    assert!(net.as_str().is_some_and(|n| n.contains("type=stream,unix:")), "not connected to passt: {net}");
 
     machine.force_off();
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -53,5 +56,9 @@ fn boots_to_firmware_screen() {
         assert!(Instant::now() < deadline);
     }
     assert!(!machine.run.dir.exists(), "runtime directory removed");
+    // QEMU quit by itself, and cleanly: a crash while it shuts down (QEMU's own passt back
+    // end did that) shows in the desktop's crash reporter, although the guest ran fine.
+    let status = machine.qemu_exit_status().expect("QEMU has exited");
+    assert!(status.success(), "QEMU exited with {status}");
     let _ = std::fs::remove_dir_all(&root);
 }

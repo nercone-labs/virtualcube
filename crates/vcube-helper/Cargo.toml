@@ -11,3 +11,4 @@ description = "The privileged helper of VirtualCUBE (VFIO binding, huge pages, t
 
 [target.'cfg(target_os = "linux")'.dependencies]
 vcube-core.workspace = true
+libc.workspace = true

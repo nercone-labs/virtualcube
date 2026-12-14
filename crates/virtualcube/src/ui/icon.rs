@@ -1,14 +1,17 @@
-//! Icons: SVGs drawn for VirtualCUBE, embedded in the binary and tinted with the text colour.
+//! Icons: SVGs drawn for VirtualCUBE on a 16 px grid, embedded in the binary and tinted with
+//! the text colour.
 
 use gpui::{AssetSource, Hsla, SharedString, Svg, prelude::*, px, svg};
 use std::borrow::Cow;
 
 macro_rules! icons {
     ($($variant:ident => $file:literal),* $(,)?) => {
+        // The whole set is embedded, also the icons no view uses yet.
+        #[allow(dead_code)]
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub enum IconName { $($variant),* }
+        pub enum Icon { $($variant),* }
 
-        impl IconName {
+        impl Icon {
             pub fn path(self) -> &'static str {
                 match self { $(Self::$variant => concat!("icons/", $file, ".svg")),* }
             }
@@ -33,41 +36,60 @@ macro_rules! icons {
 }
 
 icons! {
+    Activity => "activity",
+    ArrowLeft => "arrow-left",
+    Camera => "camera",
     Check => "check",
+    ChevronDown => "chevron-down",
     ChevronRight => "chevron-right",
+    Clipboard => "clipboard",
     Close => "close",
     Cpu => "cpu",
     Cube => "cube",
+    Disc => "disc",
     Disk => "disk",
+    Expand => "expand",
+    External => "external",
     Folder => "folder",
+    Globe => "globe",
     Gpu => "gpu",
+    Grid => "grid",
     Headset => "headset",
     Home => "home",
     Info => "info",
     Keyboard => "keyboard",
+    Lock => "lock",
+    Logo => "logo",
     Maximize => "maximize",
+    Memory => "memory",
     Minimize => "minimize",
     Monitor => "monitor",
+    More => "more",
     Network => "network",
     Pause => "pause",
     Play => "play",
     Plus => "plus",
+    Pointer => "pointer",
     Power => "power",
+    Refresh => "refresh",
     Restart => "restart",
     Restore => "restore",
     Search => "search",
     Server => "server",
     Settings => "settings",
+    Shrink => "shrink",
     Sidebar => "sidebar",
+    Sliders => "sliders",
     Sound => "sound",
     Stop => "stop",
+    Sun => "sun",
     Terminal => "terminal",
     Trash => "trash",
     Usb => "usb",
     Warning => "warning",
 }
 
-/// An icon at the interface's usual size (14 px).
-pub fn icon(name: IconName, color: Hsla) -> Svg {
-    svg().path(name.path()).size(px(14.)).flex_none().text_color(color)
+/// An icon at the interface's usual size (16 px).
+pub fn icon(name: Icon, color: Hsla) -> Svg {
+    svg().path(name.path()).size(px(16.)).flex_none().text_color(color)
 }

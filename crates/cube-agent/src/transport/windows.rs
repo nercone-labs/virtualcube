@@ -79,10 +79,12 @@ impl WindowsTransport {
         let sync = open(false)?;
         let irq = open(true)?;
         let mut out = [0u8; 16];
-        ioctl(&sync, IOCTL_CUBE_MAP_SHM, &[], &mut out)?;
+        if ioctl(&sync, IOCTL_CUBE_MAP_SHM, &[], &mut out)? as usize != out.len() {
+            return Err(io::Error::other("the driver answered the mapping request short"));
+        }
         let addr = u64::from_le_bytes(out[..8].try_into().unwrap()) as usize;
         let len = u64::from_le_bytes(out[8..].try_into().unwrap()) as usize;
-        let shm = NonNull::new(addr as *mut u8).ok_or_else(|| io::Error::other("the driver mapped no shared memory"))?;
+        let shm = NonNull::new(addr as *mut u8).filter(|_| len > 0).ok_or_else(|| io::Error::other("the driver mapped no shared memory"))?;
         // SAFETY: an unnamed manual-reset event.
         let event = Handle(unsafe { CreateEventW(None, true, false, None) }.map_err(|e| io::Error::other(e.to_string()))?);
         Ok(Self { sync, irq, event, shm, shm_len: len })
@@ -122,7 +124,10 @@ impl Transport for WindowsTransport {
                 Err(e) if e.code() == ERROR_IO_PENDING.to_hresult() => {}
                 Err(e) => return Err(io::Error::other(e.to_string())),
             }
-            if WaitForSingleObject(self.event.0, timeout.as_millis().min(u32::MAX as u128 - 1) as u32) != WAIT_OBJECT_0 {
+            // Rounded up: a timeout under a millisecond must not become a wait that returns at
+            // once, which would spin until the caller's deadline. INFINITE is u32::MAX.
+            let millis = timeout.as_micros().div_ceil(1000).min(u32::MAX as u128 - 1) as u32;
+            if WaitForSingleObject(self.event.0, millis) != WAIT_OBJECT_0 {
                 let _ = CancelIoEx(self.irq.0, Some(&ov));
             }
             let _ = GetOverlappedResult(self.irq.0, &ov, &mut returned, true);

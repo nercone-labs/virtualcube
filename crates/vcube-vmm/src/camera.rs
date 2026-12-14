@@ -51,9 +51,17 @@ fn get_u32(b: &[u8], at: usize) -> u32 {
     u32::from_ne_bytes(b[at..at + 4].try_into().unwrap())
 }
 
+/// A driver's buffer, mapped; unmapped when dropped.
 struct Mapping {
     ptr: *mut u8,
     len: usize,
+}
+
+impl Drop for Mapping {
+    fn drop(&mut self) {
+        // SAFETY: the mapping made in `Camera::open`, which nothing uses any more.
+        unsafe { libc::munmap(self.ptr.cast(), self.len) };
+    }
 }
 
 /// A camera, streaming.
@@ -134,9 +142,11 @@ impl Camera {
     pub fn next_frame<R>(&mut self, timeout: Duration, f: impl FnOnce(&[u8]) -> R) -> io::Result<Option<R>> {
         let mut pfd = libc::pollfd { fd: self.file.as_raw_fd(), events: libc::POLLIN, revents: 0 };
         // SAFETY: one pollfd.
-        let n = unsafe { libc::poll(&mut pfd, 1, timeout.as_millis() as i32) };
+        let n = unsafe { libc::poll(&mut pfd, 1, timeout.as_millis().min(i32::MAX as u128) as i32) };
         if n < 0 {
-            return Err(io::Error::last_os_error());
+            let err = io::Error::last_os_error();
+            // A signal is no frame: the caller asks again.
+            return if err.kind() == io::ErrorKind::Interrupted { Ok(None) } else { Err(err) };
         }
         if n == 0 {
             return Ok(None);
@@ -158,11 +168,8 @@ impl Camera {
 
 impl Drop for Camera {
     fn drop(&mut self) {
+        // The buffers unmap themselves, after this.
         let mut ty = BUF_TYPE_VIDEO_CAPTURE.to_ne_bytes();
         let _ = ioctl(&self.file, VIDIOC_STREAMOFF, &mut ty);
-        for m in &self.buffers {
-            // SAFETY: mapped in `open`.
-            unsafe { libc::munmap(m.ptr.cast(), m.len) };
-        }
     }
 }

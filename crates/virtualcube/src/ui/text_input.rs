@@ -2,7 +2,7 @@
 //!
 //! Adapted from GPUI's `examples/input.rs` (Apache-2.0, Zed Industries).
 
-use crate::ui::theme;
+use crate::ui::theme::{self, p};
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, ElementId, ElementInputHandler, Entity, EntityInputHandler, FocusHandle, Focusable, GlobalElementId,
     KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ShapedLine, SharedString, Style, TextRun,
@@ -11,7 +11,7 @@ use gpui::{
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
-actions!(text_input, [Backspace, Delete, Left, Right, SelectLeft, SelectRight, SelectAll, Home, End, Paste, Cut, Copy]);
+actions!(text_input, [Backspace, Delete, Left, Right, SelectLeft, SelectRight, SelectAll, Home, End, Paste, Cut, Copy, Submit]);
 
 /// The key bindings of text fields.
 pub fn bind_keys(cx: &mut App) {
@@ -29,8 +29,20 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-v", Paste, ctx),
         KeyBinding::new("ctrl-x", Cut, ctx),
         KeyBinding::new("ctrl-c", Copy, ctx),
+        KeyBinding::new("enter", Submit, ctx),
     ]);
 }
+
+/// What a text field tells its owner.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TextInputEvent {
+    /// The text changed.
+    Changed,
+    /// Enter was pressed.
+    Submit,
+}
+
+impl gpui::EventEmitter<TextInputEvent> for TextInput {}
 
 pub struct TextInput {
     focus_handle: FocusHandle,
@@ -76,7 +88,13 @@ impl TextInput {
     pub fn set_text(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.content = text.into();
         self.selected_range = self.content.len()..self.content.len();
+        self.marked_range = None;
+        cx.emit(TextInputEvent::Changed);
         cx.notify();
+    }
+
+    fn submit(&mut self, _: &Submit, _: &mut Window, cx: &mut Context<Self>) {
+        cx.emit(TextInputEvent::Submit);
     }
 
     fn left(&mut self, _: &Left, window: &mut Window, cx: &mut Context<Self>) {
@@ -151,7 +169,9 @@ impl TextInput {
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-            self.replace_text_in_range(None, &text.replace('\n', " "), window, cx);
+            // One line: line breaks of any system become spaces.
+            let line = text.replace("\r\n", " ").replace(['\r', '\n'], " ");
+            self.replace_text_in_range(None, &line, window, cx);
         }
     }
 
@@ -235,8 +255,11 @@ impl TextInput {
         self.offset_to_utf16(range.start)..self.offset_to_utf16(range.end)
     }
 
+    /// A UTF-16 range from the input method as a byte range of the text, in order: an input
+    /// method may hand over a reversed one, which slicing would panic on.
     fn range_from_utf16(&self, range: &Range<usize>) -> Range<usize> {
-        self.offset_from_utf16(range.start)..self.offset_from_utf16(range.end)
+        let (a, b) = (self.offset_from_utf16(range.start), self.offset_from_utf16(range.end));
+        a.min(b)..a.max(b)
     }
 
     fn previous_boundary(&self, offset: usize) -> usize {
@@ -284,6 +307,7 @@ impl EntityInputHandler for TextInput {
         self.selected_range = range.start + new_text.len()..range.start + new_text.len();
         self.selection_reversed = false;
         self.marked_range.take();
+        cx.emit(TextInputEvent::Changed);
         cx.notify();
     }
 
@@ -382,7 +406,7 @@ impl gpui::Element for TextElement {
         let selected_range = input.selected_range.clone();
         let cursor = input.cursor_offset();
         let style = window.text_style();
-        let (text, color) = if content.is_empty() { (input.placeholder.clone(), theme::text_placeholder()) } else { (content, style.color) };
+        let (text, color) = if content.is_empty() { (input.placeholder.clone(), p().text_faint) } else { (content, style.color) };
         let run = TextRun { len: text.len(), font: style.font(), color, background_color: None, underline: None, strikethrough: None };
         let runs = if let Some(marked) = input.marked_range.as_ref() {
             vec![
@@ -404,7 +428,7 @@ impl gpui::Element for TextElement {
         let line = window.text_system().shape_line(text, font_size, &runs, None);
         let cursor_x = line.x_for_index(cursor);
         let (selection, cursor) = if selected_range.is_empty() {
-            (None, Some(fill(Bounds::new(point(bounds.left() + cursor_x, bounds.top()), size(px(1.5), bounds.bottom() - bounds.top())), theme::accent())))
+            (None, Some(fill(Bounds::new(point(bounds.left() + cursor_x, bounds.top()), size(px(1.5), bounds.bottom() - bounds.top())), p().accent)))
         } else {
             (
                 Some(fill(
@@ -412,7 +436,7 @@ impl gpui::Element for TextElement {
                         point(bounds.left() + line.x_for_index(selected_range.start), bounds.top()),
                         point(bounds.left() + line.x_for_index(selected_range.end), bounds.bottom()),
                     ),
-                    theme::selection(),
+                    p().selection,
                 )),
                 None,
             )
@@ -469,20 +493,24 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::copy))
+            .on_action(cx.listener(Self::submit))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .w_full()
-            .text_size(theme::ui_text())
-            .text_color(theme::text())
+            // Text longer than the field is cut at its edge rather than drawn over its
+            // neighbours.
+            .overflow_hidden()
+            .text_size(theme::text_size())
+            .text_color(p().text)
             .when(!self.borderless, |d| {
-                d.px_2()
-                    .py_1()
-                    .rounded(px(4.))
+                d.px(px(10.))
+                    .py(px(6.))
+                    .rounded(theme::radius())
                     .border_1()
-                    .border_color(if focused { theme::border_focused() } else { theme::border_variant() })
-                    .bg(theme::element())
+                    .border_color(if focused { p().focus_ring } else { p().border_strong })
+                    .bg(p().element)
             })
             .child(TextElement { input: cx.entity() })
     }

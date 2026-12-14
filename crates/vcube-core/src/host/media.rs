@@ -24,7 +24,8 @@ pub fn render_nodes() -> Vec<RenderNode> {
                 return None;
             }
             let device = e.path().join("device");
-            let driver = std::fs::read_link(device.join("driver")).ok()?.file_name()?.to_str()?.to_owned();
+            // A node whose driver cannot be read (an unusual bus) is still a node.
+            let driver = std::fs::read_link(device.join("driver")).ok().and_then(|p| p.file_name()?.to_str().map(str::to_owned)).unwrap_or_default();
             let pci = std::fs::canonicalize(&device)
                 .ok()
                 .and_then(|p| p.file_name()?.to_str().map(str::to_owned))
@@ -36,11 +37,28 @@ pub fn render_nodes() -> Vec<RenderNode> {
     out
 }
 
-/// The render node to use when none is configured: the first of a discrete GPU's driver,
-/// else the first.
+/// How well virglrenderer works on a driver, best first: Mesa's drivers render through
+/// GBM and EGL as virglrenderer expects; NVIDIA's own driver often does not; an unknown
+/// driver comes between.
+fn driver_rank(driver: &str) -> u8 {
+    match driver {
+        "amdgpu" | "i915" | "xe" => 0,
+        "radeon" | "nouveau" | "virtio_gpu" | "virtio-gpu" | "msm" | "panfrost" | "panthor" | "v3d" | "etnaviv" | "lima" | "asahi" => 1,
+        "nvidia" => 3,
+        _ => 2,
+    }
+}
+
+/// Of `nodes`, the one to render with: those that `usable` accepts, by [`driver_rank`],
+/// then by path.
+pub fn choose_render_node<'a>(nodes: &'a [RenderNode], usable: &dyn Fn(&Path) -> bool) -> Option<&'a RenderNode> {
+    nodes.iter().filter(|n| usable(&n.path)).min_by(|a, b| (driver_rank(&a.driver), &a.path).cmp(&(driver_rank(&b.driver), &b.path)))
+}
+
+/// The render node to use when none is configured: one this user can open, of a Mesa
+/// driver if there is one (see [`choose_render_node`]).
 pub fn default_render_node() -> Option<PathBuf> {
-    let nodes = render_nodes();
-    nodes.iter().find(|n| n.driver == "amdgpu" || n.driver == "nvidia").or(nodes.first()).map(|n| n.path.clone())
+    choose_render_node(&render_nodes(), &super::accessible).map(|n| n.path.clone())
 }
 
 /// A V4L2 video capture device.
@@ -66,4 +84,26 @@ pub fn cameras() -> Vec<Camera> {
         .collect();
     out.sort_by(|a, b| a.path.cmp(&b.path));
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn node(n: u32, driver: &str) -> RenderNode {
+        RenderNode { path: PathBuf::from(format!("/dev/dri/renderD{n}")), driver: driver.into(), pci: None }
+    }
+
+    #[test]
+    fn render_node_choice() {
+        let nodes = [node(128, "nvidia"), node(129, "i915"), node(130, "amdgpu")];
+        let all = |_: &Path| true;
+        assert_eq!(choose_render_node(&nodes, &all).unwrap().driver, "i915");
+        assert_eq!(choose_render_node(&nodes[..1], &all).unwrap().driver, "nvidia");
+        // Only nodes this user can open count.
+        let not_129 = |p: &Path| !p.ends_with("renderD129");
+        assert_eq!(choose_render_node(&nodes, &not_129).unwrap().driver, "amdgpu");
+        assert!(choose_render_node(&nodes, &|_: &Path| false).is_none());
+        assert_eq!(choose_render_node(&[node(128, "nvidia"), node(129, "")], &all).unwrap().path, PathBuf::from("/dev/dri/renderD129"));
+    }
 }

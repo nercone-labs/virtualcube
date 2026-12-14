@@ -32,10 +32,19 @@ pub struct RunPaths {
     pub log: PathBuf,
 }
 
+/// The longest file name of a socket in the runtime directory, which bounds how long the
+/// directory's own path may be: [`RunPaths::net`] of the last network adapter there can be.
+pub const LONGEST_SOCKET_NAME: &str = "net999.sock";
+
 impl RunPaths {
     pub fn new(dir: impl Into<PathBuf>) -> Self {
         let dir = dir.into();
         Self { qmp: dir.join("qmp.sock"), vnc: dir.join("vnc.sock"), cube: dir.join("cube.sock"), tpm: dir.join("tpm.sock"), log: dir.join("qemu.log"), dir }
+    }
+
+    /// passt's socket for network adapter `index`.
+    pub fn net(&self, index: usize) -> PathBuf {
+        self.dir.join(format!("net{index}.sock"))
     }
 }
 
@@ -53,10 +62,13 @@ pub struct LaunchInputs<'a> {
     pub render_node: Option<PathBuf>,
     /// The guest tools ISO, when it exists.
     pub tools_iso: Option<PathBuf>,
-    /// passt is installed and QEMU can start it (else user networking falls back to slirp).
+    /// User networking goes through passt ([`crate::host::HostCapabilities::passt_networking`]);
+    /// else through QEMU's slirp.
     pub passt: bool,
     /// QEMU was built with seccomp, so `-sandbox` can confine it.
     pub sandbox: bool,
+    /// `/dev/vhost-net` can be opened, for tap adapters.
+    pub vhost_net: bool,
     /// QEMU has virtio-sound (8.2 and later); else Linux guests get Intel HD Audio too.
     pub virtio_sound: bool,
     /// The `aio` mode for disks opened with O_DIRECT ([`crate::host::QemuFeatures::direct_aio`]).
@@ -65,14 +77,22 @@ pub struct LaunchInputs<'a> {
     pub audio_driver: &'static str,
 }
 
-/// A program VirtualCUBE starts beside QEMU and waits for before it.
+/// A program VirtualCUBE starts before QEMU, which connects to it. It ends when QEMU
+/// disconnects, or when VirtualCUBE ends it after QEMU.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sidecar {
     pub name: &'static str,
     pub program: &'static str,
     pub args: Vec<String>,
-    /// The socket that exists once it is ready.
+    /// The socket it listens on once it is ready.
     pub socket: PathBuf,
+}
+
+impl Sidecar {
+    /// Where its standard error goes: beside its socket.
+    pub fn log(&self) -> PathBuf {
+        self.socket.with_extension("log")
+    }
 }
 
 /// A VM ready to start.
@@ -92,6 +112,21 @@ fn escape(value: &str) -> String {
     value.replace(',', ",,")
 }
 
+/// Whether `path` is a host block or character device (a disk, a drive), rather than an
+/// image file: by what it is, not where (`/dev/shm` holds files).
+fn is_device(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileTypeExt;
+        std::fs::metadata(path).is_ok_and(|m| m.file_type().is_block_device() || m.file_type().is_char_device())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        false
+    }
+}
+
 fn resolve(vm_dir: &Path, path: &Path) -> PathBuf {
     if path.is_absolute() { path.to_owned() } else { vm_dir.join(path) }
 }
@@ -99,6 +134,20 @@ fn resolve(vm_dir: &Path, path: &Path) -> PathBuf {
 /// Hyper-V enlightenments: Windows runs much faster when it knows it is a guest (timers,
 /// interrupts and TLB flushes go through the hypervisor instead of trapping). x86 only.
 const HYPERV: &str = "hv-relaxed,hv-vapic,hv-spinlocks=0x1fff,hv-vpindex,hv-runtime,hv-synic,hv-stimer,hv-stimer-direct,hv-reset,hv-frequencies,hv-reenlightenment,hv-tlbflush,hv-ipi,hv-time,hv-avic";
+
+/// The most PCIe root ports a machine gets. They fill slots 0x02 to 0x1a of the root bus,
+/// eight functions each, below Intel HD Audio's 0x1b and the LPC's 0x1f; their chassis and
+/// port numbers stay below 256.
+pub const MAX_ROOT_PORTS: u32 = 200;
+
+// Every network adapter has a root port, so its socket's name fits LONGEST_SOCKET_NAME.
+const _: () = assert!(MAX_ROOT_PORTS < 1000);
+
+/// The ports of the SATA controller, shared by SATA disks and CD-ROMs.
+pub const SATA_PORTS: usize = 6;
+
+/// The root bus slot of Intel HD Audio, where the ICH9's is on q35.
+const HDA_SLOT: &str = "0x1b";
 
 /// Builds the command line.
 pub fn build(input: &LaunchInputs<'_>) -> Result<Launch, Error> {
@@ -114,12 +163,17 @@ pub fn build(input: &LaunchInputs<'_>) -> Result<Launch, Error> {
     b.usb();
     b.pci_passthrough();
     b.sound();
-    b.tpm();
+    b.tpm()?;
     b.small_devices();
-    b.cube();
     // Two more root ports for hot-plugged devices.
     b.root_port();
     b.root_port();
+    if b.next_port > MAX_ROOT_PORTS {
+        return Err(Error::Invalid(format!("too many disks, network adapters and PCI devices: a machine has room for {MAX_ROOT_PORTS}")));
+    }
+    // Last of the root bus's devices: it takes the first free slot QEMU finds, which then
+    // cannot be one a root port above is given explicitly.
+    b.cube();
     b.sandbox();
     Ok(Launch { args: b.args, sidecars: b.sidecars, vars: b.vars })
 }
@@ -180,7 +234,7 @@ impl Builder<'_> {
     /// gets one on the first use.
     fn sata(&mut self) -> Result<String, Error> {
         let p = self.sata_port;
-        if p >= 6 {
+        if p >= SATA_PORTS as u32 {
             return Err(Error::Invalid("more than six SATA disks and CD-ROMs".into()));
         }
         if p == 0 && !self.x86() {
@@ -244,8 +298,17 @@ impl Builder<'_> {
         let c = self.c;
         let mut cpu = c.cpu.model.clone();
         if self.x86() {
-            cpu.push_str(",migratable=off,+invtsc");
-            if c.cpu.model == "host" {
+            // `migratable` and `host-cache-info` are properties of the host and max models
+            // only; any other model refuses them. The invariant TSC is not migratable, so it
+            // needs migratable=off there; on a named model it only blocks migration.
+            let base = c.cpu.model.split(',').next().unwrap_or_default();
+            if matches!(base, "host" | "max") {
+                cpu.push_str(",migratable=off");
+            }
+            cpu.push_str(",+invtsc");
+            if base == "host" {
+                // As libvirt's cache passthrough: the host's cache topology, and not the
+                // emulated L3 on top of it.
                 cpu.push_str(",host-cache-info=on,l3-cache=off");
             }
             if self.windows() {
@@ -271,7 +334,9 @@ impl Builder<'_> {
     }
 
     fn clock_and_control(&mut self) {
-        self.opt("-rtc", if self.windows() { "base=localtime,driftfix=slew" } else { "base=utc,driftfix=slew" });
+        // driftfix belongs to the x86 RTC; elsewhere QEMU only warns about it.
+        let base = if self.windows() { "base=localtime" } else { "base=utc" };
+        self.opt("-rtc", if self.x86() { format!("{base},driftfix=slew") } else { base.to_owned() });
         if self.x86() {
             self.opt("-global", "kvm-pit.lost_tick_policy=discard");
         }
@@ -291,7 +356,7 @@ impl Builder<'_> {
                 DiskCache::Writeback => (false, false),
                 DiskCache::Unsafe => (false, true),
             };
-            let is_block = path.to_str().is_some_and(|p| p.starts_with("/dev/"));
+            let is_block = is_device(&path);
             let discard = if disk.discard { "unmap" } else { "ignore" };
             let aio = if direct { self.input.direct_aio } else { "threads" };
             self.blockdev(json!({"driver": if is_block { "host_device" } else { "file" }, "filename": path, "node-name": file, "aio": aio,
@@ -326,7 +391,9 @@ impl Builder<'_> {
         }
         for (i, iso) in isos.iter().enumerate() {
             let node = format!("cd{i}");
-            self.blockdev(json!({"driver": "file", "filename": iso, "node-name": format!("{node}-file"), "read-only": true}));
+            // A host drive (/dev/sr0) needs the driver that handles its media changes.
+            let driver = if is_device(iso) { "host_cdrom" } else { "file" };
+            self.blockdev(json!({"driver": driver, "filename": iso, "node-name": format!("{node}-file"), "read-only": true}));
             self.blockdev(json!({"driver": "raw", "file": format!("{node}-file"), "node-name": node, "read-only": true}));
             let bus = self.sata()?;
             let boot = self.next_boot();
@@ -341,9 +408,12 @@ impl Builder<'_> {
             let id = format!("net{i}");
             let q = if nic.model == NicModel::Virtio { self.queues(nic.queues) } else { 1 };
             let q = match nic.mode {
+                NetMode::User if self.input.passt => {
+                    self.passt(i, &id);
+                    1
+                }
                 NetMode::User => {
-                    let backend = if self.input.passt { "passt" } else { "user" };
-                    self.opt("-netdev", format!("{backend},id={id}"));
+                    self.opt("-netdev", format!("user,id={id}"));
                     1
                 }
                 NetMode::Bridge { ref bridge } => {
@@ -352,7 +422,8 @@ impl Builder<'_> {
                     1
                 }
                 NetMode::Tap { ref ifname } => {
-                    self.opt("-netdev", format!("tap,id={id},ifname={},script=no,downscript=no,vhost=on,queues={q}", escape(ifname)));
+                    let vhost = if self.input.vhost_net { "on" } else { "off" };
+                    self.opt("-netdev", format!("tap,id={id},ifname={},script=no,downscript=no,vhost={vhost},queues={q}", escape(ifname)));
                     q
                 }
             };
@@ -369,6 +440,20 @@ impl Builder<'_> {
                 NicModel::E1000e => self.device(json!({"driver": "e1000e", "netdev": id, "mac": nic.mac, "bus": bus})),
             }
         }
+    }
+
+    /// passt for network adapter `index`, as a sidecar that QEMU connects to. (QEMU's own
+    /// `-netdev passt` starts it too, but restarts it while QEMU shuts down, and crashes.)
+    fn passt(&mut self, index: usize, id: &str) {
+        let socket = self.input.run.net(index);
+        self.sidecars.push(Sidecar {
+            name: "passt",
+            program: "passt",
+            // One client: it quits when QEMU disconnects, also when VirtualCUBE is gone.
+            args: vec!["--foreground".into(), "--quiet".into(), "--one-off".into(), "--socket".into(), socket.to_string_lossy().into_owned()],
+            socket: socket.clone(),
+        });
+        self.opt("-netdev", format!("stream,id={id},server=off,addr.type=unix,addr.path={}", escape(&socket.to_string_lossy())));
     }
 
     /// A display adapter the firmware and any installer can draw on: VGA on x86, the RAM
@@ -394,9 +479,16 @@ impl Builder<'_> {
             }
             GpuMode::Virtio3d => {
                 let driver = if self.x86() { "virtio-vga-gl" } else { "virtio-gpu-gl-pci" };
-                let mut gpu = json!({"driver": driver, "xres": w, "yres": h, "blob": true, "hostmem": format!("{}M", c.gpu.hostmem_mib)});
-                if c.gpu.venus {
-                    gpu["venus"] = json!(true);
+                let mut gpu = json!({"driver": driver, "xres": w, "yres": h});
+                // Blob resources are mapped through the host memory window, and Venus needs
+                // both; without host memory (and on QEMU before 9.2, which refuses blobs
+                // with virgl: `adapt` clears it there) the guest gets plain virgl.
+                if c.gpu.hostmem_mib > 0 {
+                    gpu["blob"] = json!(true);
+                    gpu["hostmem"] = json!(format!("{}M", c.gpu.hostmem_mib));
+                    if c.gpu.venus {
+                        gpu["venus"] = json!(true);
+                    }
                 }
                 self.device(gpu);
             }
@@ -412,9 +504,7 @@ impl Builder<'_> {
         match c.display.mode {
             DisplayMode::Integrated => {
                 if gl {
-                    let node = c.gpu.render_node.clone().or_else(|| self.input.render_node.clone());
-                    let node = node.ok_or_else(|| Error::Missing("a GPU render node for 3D acceleration".into()))?;
-                    self.opt("-display", format!("egl-headless,rendernode={}", escape(&node.to_string_lossy())));
+                    self.egl_headless()?;
                 } else {
                     self.opt("-display", "none");
                 }
@@ -424,8 +514,20 @@ impl Builder<'_> {
             DisplayMode::Window => {
                 self.opt("-display", if gl { "gtk,gl=on,show-cursor=off,zoom-to-fit=on" } else { "gtk,gl=off,zoom-to-fit=on" });
             }
+            // 3D still needs somewhere to render, off screen.
+            DisplayMode::None if gl => self.egl_headless()?,
             DisplayMode::None => self.opt("-display", "none"),
         }
+        Ok(())
+    }
+
+    /// Off-screen rendering for virtio-gpu 3D, on the configured render node or the default.
+    fn egl_headless(&mut self) -> Result<(), Error> {
+        // An empty configured node means "pick one", as no node does.
+        let configured = self.c.gpu.render_node.clone().filter(|n| !n.as_os_str().is_empty());
+        let node = configured.or_else(|| self.input.render_node.clone());
+        let node = node.ok_or_else(|| Error::Missing("a GPU render node for 3D acceleration".into()))?;
+        self.opt("-display", format!("egl-headless,rendernode={}", escape(&node.to_string_lossy())));
         Ok(())
     }
 
@@ -433,7 +535,8 @@ impl Builder<'_> {
     /// keyboard), and passed-through devices.
     fn usb(&mut self) {
         let bus = self.root_port();
-        self.device(json!({"driver": "qemu-xhci", "id": "xhci", "p2": 8, "p3": 8, "bus": bus}));
+        // QEMU's most ports: past them it puts devices behind a full-speed hub.
+        self.device(json!({"driver": "qemu-xhci", "id": "xhci", "p2": 15, "p3": 15, "bus": bus}));
         self.device(json!({"driver": "usb-tablet", "bus": "xhci.0"}));
         if !self.x86() {
             self.device(json!({"driver": "usb-kbd", "bus": "xhci.0"}));
@@ -462,13 +565,18 @@ impl Builder<'_> {
                 None => slots.push((slot, vec![p])),
             }
         }
-        for (_, functions) in &slots {
+        for (_, functions) in &mut slots {
             let bus = self.root_port();
             let multi = functions.len() > 1;
-            for p in functions {
+            // The guest finds a slot's functions only if it has function 0: functions without
+            // it (SR-IOV virtual functions, say) are numbered from 0 in the guest.
+            let renumber = !functions.iter().any(|p| PciAddress::parse(&p.address).expect("validated").function == 0);
+            functions.sort_by_key(|p| PciAddress::parse(&p.address).expect("validated").function);
+            for (index, p) in functions.iter().enumerate() {
                 let addr = PciAddress::parse(&p.address).expect("validated");
-                let mut dev = json!({"driver": "vfio-pci", "host": addr.to_string(), "bus": bus, "addr": format!("0.{}", addr.function)});
-                if multi && addr.function == 0 {
+                let function = if renumber { index as u8 } else { addr.function };
+                let mut dev = json!({"driver": "vfio-pci", "host": addr.to_string(), "bus": bus, "addr": format!("0.{function}")});
+                if multi && function == 0 {
                     dev["multifunction"] = json!(true);
                 }
                 if let Some(rom) = &p.rom {
@@ -488,20 +596,23 @@ impl Builder<'_> {
             return;
         }
         let driver = self.input.audio_driver;
-        if driver == "none" {
-            self.opt("-audiodev", "none,id=snd0");
+        if matches!(driver, "pipewire" | "pa") {
+            // The streams' names in the sound server's mixer. (`name` would be the sink or
+            // source to connect to; ALSA has neither.)
+            let stream = escape(&format!("VirtualCUBE {}", c.name));
+            let mut dev = format!("{driver},id=snd0,out.stream-name={stream}");
+            if c.audio.microphone {
+                dev.push_str(&format!(",in.stream-name={stream}"));
+            }
+            self.opt("-audiodev", dev);
         } else {
-            // out.name names the stream; only the PipeWire, PulseAudio and ALSA drivers have it.
-            self.opt("-audiodev", format!("{driver},id=snd0,out.name=VirtualCUBE {}", escape(&c.name)));
+            self.opt("-audiodev", format!("{driver},id=snd0"));
         }
         if self.conservative() || !self.input.virtio_sound {
             // Intel HD Audio has a driver in every Windows and Linux; hda-duplex adds a
-            // microphone. On q35 it sits where the ICH9's would.
-            let mut hda = json!({"driver": "ich9-intel-hda", "id": "hda", "bus": "pcie.0"});
-            if self.x86() {
-                hda["addr"] = json!("0x1b");
-            }
-            self.device(hda);
+            // microphone. It sits where the ICH9's would on q35, and at the same slot on
+            // virt, where a slot QEMU picked could be one a later root port needs.
+            self.device(json!({"driver": "ich9-intel-hda", "id": "hda", "bus": "pcie.0", "addr": HDA_SLOT}));
             self.device(json!({"driver": if c.audio.microphone { "hda-duplex" } else { "hda-output" }, "audiodev": "snd0", "bus": "hda.0"}));
         } else {
             let bus = self.root_port();
@@ -509,12 +620,16 @@ impl Builder<'_> {
         }
     }
 
-    fn tpm(&mut self) {
+    fn tpm(&mut self) -> Result<(), Error> {
         if !self.c.firmware.tpm {
-            return;
+            return Ok(());
         }
         let run = self.input.run;
         let state = self.input.vm_dir.join("tpm");
+        // swtpm's options are comma-separated, and it has no way to escape a comma.
+        if let Some(p) = [&state, &run.tpm].into_iter().find(|p| p.to_string_lossy().contains(',')) {
+            return Err(Error::Invalid(format!("the TPM cannot be used: its path {} contains a comma, which swtpm cannot read", p.display())));
+        }
         self.sidecars.push(Sidecar {
             name: "swtpm",
             program: "swtpm",
@@ -522,9 +637,9 @@ impl Builder<'_> {
                 "socket".into(),
                 "--tpm2".into(),
                 "--tpmstate".into(),
-                format!("dir={}", escape(&state.to_string_lossy())),
+                format!("dir={}", state.to_string_lossy()),
                 "--ctrl".into(),
-                format!("type=unixio,path={}", escape(&run.tpm.to_string_lossy())),
+                format!("type=unixio,path={}", run.tpm.to_string_lossy()),
                 "--terminate".into(),
             ],
             socket: run.tpm.clone(),
@@ -533,6 +648,7 @@ impl Builder<'_> {
         self.opt("-tpmdev", "emulator,id=tpm0,chardev=chrtpm");
         // CRB is what Windows 11 expects on x86; virt has only the TIS sysbus device.
         self.device(json!({"driver": if self.x86() { "tpm-crb" } else { "tpm-tis-device" }, "tpmdev": "tpm0"}));
+        Ok(())
     }
 
     fn small_devices(&mut self) {
@@ -555,17 +671,14 @@ impl Builder<'_> {
         }
     }
 
-    /// QEMU need not create processes or change its privileges; bridges and passt need it
-    /// to start their helpers.
+    /// QEMU need not create processes or change its privileges. With a bridge there is no
+    /// sandbox: the seccomp filter sets no_new_privs, so the setuid qemu-bridge-helper QEMU
+    /// runs could not open the tap.
     fn sandbox(&mut self) {
-        if !self.input.sandbox {
+        if !self.input.sandbox || self.c.network.iter().any(|n| matches!(n.mode, NetMode::Bridge { .. })) {
             return;
         }
-        let c = self.c;
-        let bridge = c.network.iter().any(|n| matches!(n.mode, NetMode::Bridge { .. }));
-        let passt = self.input.passt && c.network.iter().any(|n| n.mode == NetMode::User);
-        let spawn = if bridge || passt { "allow" } else { "deny" };
-        self.opt("-sandbox", format!("on,obsolete=deny,elevateprivileges=deny,spawn={spawn},resourcecontrol=deny"));
+        self.opt("-sandbox", "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny");
     }
 }
 
@@ -600,6 +713,7 @@ mod tests {
             tools_iso: Some("/usr/share/virtualcube/cube-guest-tools.iso".into()),
             passt: true,
             sandbox: true,
+            vhost_net: true,
             virtio_sound: true,
             direct_aio: "io_uring",
             audio_driver: "pipewire",
@@ -633,8 +747,8 @@ mod tests {
         assert!(has(&l, "-cpu", "host,migratable=off"));
         assert!(!has(&l, "-cpu", "hv-relaxed"));
         assert!(has(&l, "-display", "egl-headless,rendernode=/dev/dri/renderD128"));
-        assert!(has(&l, "-netdev", "passt,id=net0"));
-        assert!(has(&l, "-sandbox", "spawn=allow"));
+        assert!(has(&l, "-netdev", "stream,id=net0,server=off,addr.type=unix,addr.path=/run/user/1000/virtualcube/x/net0.sock"));
+        assert!(has(&l, "-sandbox", "spawn=deny"));
         let d = devices(&l);
         let blk = d.iter().find(|d| d["driver"] == "virtio-blk-pci").unwrap();
         assert_eq!(blk["num-queues"], 4);
@@ -644,7 +758,10 @@ mod tests {
         assert!(d.iter().any(|d| d["driver"] == "vfio-user-pci" && d["socket"]["path"] == "/run/user/1000/virtualcube/x/cube.sock"));
         assert!(d.iter().any(|d| d["driver"] == "ide-cd" && d["bus"] == "ide.0"));
         assert_eq!(l.vars, Some(("/fw/vars.fd".into(), "/vms/x/uefi-vars.raw".into())));
-        assert!(l.sidecars.is_empty());
+        assert_eq!(l.sidecars.len(), 1);
+        assert_eq!(l.sidecars[0].program, "passt");
+        assert!(l.sidecars[0].args.iter().any(|a| a == "--one-off"));
+        assert_eq!(l.sidecars[0].socket, Path::new("/run/user/1000/virtualcube/x/net0.sock"));
         // Every root port has a distinct chassis.
         let ports: Vec<&Value> = d.iter().filter(|d| d["driver"] == "pcie-root-port").collect();
         let mut chassis: Vec<u64> = ports.iter().map(|p| p["chassis"].as_u64().unwrap()).collect();
@@ -666,7 +783,9 @@ mod tests {
         assert!(has(&l, "-cpu", "hv-relaxed"));
         assert!(has(&l, "-object", "prealloc=on"));
         assert!(has(&l, "-rtc", "base=localtime"));
-        assert_eq!(l.sidecars.len(), 1);
+        // swtpm and passt.
+        let names: Vec<&str> = l.sidecars.iter().map(|s| s.name).collect();
+        assert_eq!(names, ["passt", "swtpm"]);
         let d = devices(&l);
         let vfio: Vec<&Value> = d.iter().filter(|d| d["driver"] == "vfio-pci").collect();
         assert_eq!(vfio.len(), 2);
@@ -706,6 +825,7 @@ mod tests {
             tools_iso: None,
             passt: false,
             sandbox: false,
+            vhost_net: true,
             virtio_sound: false,
             direct_aio: "threads",
             audio_driver: "none",
@@ -750,6 +870,7 @@ mod tests {
             tools_iso: None,
             passt: false,
             sandbox: false,
+            vhost_net: true,
             virtio_sound: false,
             direct_aio: "threads",
             audio_driver: "none",
@@ -772,6 +893,7 @@ mod tests {
             tools_iso: None,
             passt: false,
             sandbox: false,
+            vhost_net: true,
             virtio_sound: false,
             direct_aio: "threads",
             audio_driver: "pipewire",
@@ -781,5 +903,160 @@ mod tests {
         assert!(d.iter().any(|d| d["driver"] == "ich9-intel-hda"));
         assert!(!d.iter().any(|d| d["driver"] == "virtio-sound-pci"));
         assert!(has(&l, "-netdev", "user,id=net0"));
+    }
+
+    fn inputs<'a>(config: &'a VmConfig, run: &'a RunPaths, fw: &'a UefiFirmware, audio_driver: &'static str) -> LaunchInputs<'a> {
+        LaunchInputs {
+            config,
+            arch: Arch::X86_64,
+            vm_dir: Path::new("/vms/x"),
+            run,
+            firmware: Some(fw),
+            render_node: Some("/dev/dri/renderD128".into()),
+            tools_iso: None,
+            passt: true,
+            sandbox: true,
+            vhost_net: true,
+            virtio_sound: true,
+            direct_aio: "io_uring",
+            audio_driver,
+        }
+    }
+
+    #[test]
+    fn cpu_models() {
+        let mut c = VmConfig::new("cpu", GuestOs::Windows);
+        let l = launch(&c);
+        assert!(has(&l, "-cpu", "host,migratable=off,+invtsc,host-cache-info=on,l3-cache=off,hv-relaxed"));
+        // Named models have neither migratable nor host-cache-info.
+        c.cpu.model = "EPYC-v4".into();
+        let l = launch(&c);
+        assert!(has(&l, "-cpu", "EPYC-v4,+invtsc,hv-relaxed"));
+        assert!(!has(&l, "-cpu", "migratable"));
+        assert!(!has(&l, "-cpu", "host-cache-info"));
+        c.cpu.model = "max".into();
+        assert!(has(&launch(&c), "-cpu", "max,migratable=off,+invtsc,hv-"));
+    }
+
+    /// Root ports have explicit slots; nothing QEMU places itself may come before one of
+    /// them, or it could take a slot a later port needs.
+    #[test]
+    fn root_ports_never_collide() {
+        for extra in 0..12 {
+            let mut c = VmConfig::new("many", GuestOs::Linux);
+            for i in 0..extra {
+                c.disks.push(Disk { path: format!("d{i}.qcow2").into(), ..disk(DiskBus::Virtio) });
+            }
+            let l = launch(&c);
+            let d = devices(&l);
+            let last_port = d.iter().rposition(|d| d["driver"] == "pcie-root-port").unwrap();
+            let cube = d.iter().position(|d| d["driver"] == "vfio-user-pci").unwrap();
+            assert!(cube > last_port, "{extra} disks: the CUBE device comes before a root port");
+            let mut addrs: Vec<&str> = d.iter().filter_map(|d| d["addr"].as_str().filter(|_| d["bus"] == "pcie.0")).collect();
+            let n = addrs.len();
+            addrs.sort();
+            addrs.dedup();
+            assert_eq!(addrs.len(), n, "{extra} disks: two devices share a slot");
+            assert!(!addrs.iter().any(|a| a.starts_with("0x1b.") || a.starts_with("0x1f.")));
+        }
+        let mut c = VmConfig::new("too many", GuestOs::Linux);
+        c.disks = (0..MAX_ROOT_PORTS).map(|i| Disk { path: format!("d{i}.qcow2").into(), ..disk(DiskBus::Nvme) }).collect();
+        let run = RunPaths::new("/run/x");
+        let fw = fw();
+        assert!(matches!(build(&inputs(&c, &run, &fw, "none")), Err(Error::Invalid(_))));
+    }
+
+    #[test]
+    fn audio_streams() {
+        let mut c = VmConfig::new("Snd, test", GuestOs::Windows);
+        c.audio.microphone = true;
+        let run = RunPaths::new("/run/x");
+        let fw = fw();
+        let l = build(&inputs(&c, &run, &fw, "pipewire")).unwrap();
+        assert!(has(&l, "-audiodev", "pipewire,id=snd0,out.stream-name=VirtualCUBE Snd,, test,in.stream-name=VirtualCUBE Snd,, test"));
+        assert!(!has(&l, "-audiodev", "out.name="));
+        let l = build(&inputs(&c, &run, &fw, "alsa")).unwrap();
+        assert!(l.args.windows(2).any(|w| w[0] == "-audiodev" && w[1] == "alsa,id=snd0"));
+        let l = build(&inputs(&c, &run, &fw, "none")).unwrap();
+        assert!(l.args.windows(2).any(|w| w[0] == "-audiodev" && w[1] == "none,id=snd0"));
+        assert!(devices(&l).iter().any(|d| d["driver"] == "ich9-intel-hda" && d["addr"] == "0x1b"));
+    }
+
+    #[test]
+    fn bridge_runs_unsandboxed() {
+        let mut c = VmConfig::new("br", GuestOs::Linux);
+        c.network[0].mode = NetMode::Bridge { bridge: "virbr0".into() };
+        let l = launch(&c);
+        assert!(has(&l, "-netdev", "bridge,id=net0,br=virbr0"));
+        assert!(!l.args.iter().any(|a| a == "-sandbox"));
+    }
+
+    #[test]
+    fn gpu_memory() {
+        let mut c = VmConfig::new("gpu", GuestOs::Linux);
+        let gpu = |l: &Launch| devices(l).into_iter().find(|d| d["driver"] == "virtio-vga-gl").unwrap();
+        let g = gpu(&launch(&c));
+        assert_eq!((g["blob"].clone(), g["hostmem"].clone(), g["venus"].clone()), (json!(true), json!("4096M"), json!(true)));
+        c.gpu.hostmem_mib = 0;
+        let g = gpu(&launch(&c));
+        assert!(g.get("blob").is_none() && g.get("hostmem").is_none() && g.get("venus").is_none());
+        // An empty configured node picks one, as none does.
+        c.gpu.render_node = Some(PathBuf::new());
+        assert!(has(&launch(&c), "-display", "egl-headless,rendernode=/dev/dri/renderD128"));
+    }
+
+    #[test]
+    fn lone_pci_functions_are_renumbered() {
+        let mut c = VmConfig::new("vf", GuestOs::Linux);
+        c.passthrough.pci = vec![
+            PciPassthrough { address: "0000:00:02.2".into(), rom: None, primary: false },
+            PciPassthrough { address: "0000:00:02.1".into(), rom: None, primary: false },
+        ];
+        let d = devices(&launch(&c));
+        let vfio: Vec<&Value> = d.iter().filter(|d| d["driver"] == "vfio-pci").collect();
+        assert_eq!((vfio[0]["host"].as_str(), vfio[0]["addr"].as_str()), (Some("0000:00:02.1"), Some("0.0")));
+        assert_eq!(vfio[0]["multifunction"], true);
+        assert_eq!((vfio[1]["host"].as_str(), vfio[1]["addr"].as_str()), (Some("0000:00:02.2"), Some("0.1")));
+    }
+
+    #[test]
+    fn headless_3d_without_a_display() {
+        let mut c = VmConfig::new("server", GuestOs::Linux);
+        c.display.mode = DisplayMode::None;
+        let l = launch(&c);
+        assert!(has(&l, "-display", "egl-headless,rendernode=/dev/dri/renderD128"));
+        assert!(!l.args.iter().any(|a| a == "-vnc"));
+        c.gpu.mode = GpuMode::Basic;
+        assert!(launch(&c).args.windows(2).any(|w| w[0] == "-display" && w[1] == "none"));
+    }
+
+    #[test]
+    fn tpm_refuses_commas() {
+        let mut c = VmConfig::new("tpm", GuestOs::Linux);
+        c.firmware.tpm = true;
+        let run = RunPaths::new("/run/x");
+        let fw = fw();
+        let mut i = inputs(&c, &run, &fw, "none");
+        i.vm_dir = Path::new("/vms/a,b");
+        assert!(matches!(build(&i), Err(Error::Invalid(_))));
+        let l = launch(&c);
+        let swtpm = l.sidecars.iter().find(|s| s.name == "swtpm").unwrap();
+        assert!(swtpm.args.iter().any(|a| a == "dir=/vms/x/tpm"));
+    }
+
+    #[test]
+    fn clock_and_cdroms() {
+        let mut c = VmConfig::new("clock", GuestOs::Linux);
+        // A device (as /dev/sr0 would be) gets the driver of host drives; a file in /dev
+        // does not.
+        c.cdroms.push("/dev/null".into());
+        let l = launch(&c);
+        assert!(l.args.windows(2).any(|w| w[0] == "-rtc" && w[1] == "base=utc,driftfix=slew"));
+        assert!(has(&l, "-blockdev", "\"driver\":\"host_cdrom\""));
+        let mut files = c.clone();
+        files.cdroms = vec!["/dev/shm/no-such.iso".into()];
+        assert!(!has(&launch(&files), "-blockdev", "host_cdrom"));
+        let l = launch_on(&c, Arch::Aarch64);
+        assert!(l.args.windows(2).any(|w| w[0] == "-rtc" && w[1] == "base=utc"));
     }
 }

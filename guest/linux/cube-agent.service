@@ -1,20 +1,33 @@
 [Unit]
 Description=VirtualCUBE guest agent
 Documentation=https://github.com/nercone-labs/virtualcube
-# Only in VirtualCUBE guests: the CUBE device (vendor 0xc0be) is on the PCI bus.
-ConditionPathExistsGlob=/sys/bus/pci/devices/*
 After=systemd-modules-load.service
+# The agent retries on its own; keep systemd from giving up on a crash loop.
+StartLimitIntervalSec=0
 
 [Service]
+# Only in VirtualCUBE guests: skipped (not failed) when there is no CUBE device.
+ExecCondition=/usr/local/bin/cube-agent probe
 ExecStart=/usr/local/bin/cube-agent service
 Restart=always
 RestartSec=2
 RuntimeDirectory=cube-agent
 RuntimeDirectoryMode=0755
-# Needs root: it maps the device through sysfs, sets the clock and powers off.
+# Needs root: it maps the device through sysfs (and binds it to uio_pci_generic), loads
+# modules, sets the clock and the hardware clock, powers off, tunes network queues and feeds
+# the camera device. What it does not need is taken away.
 ProtectHome=yes
+ProtectSystem=yes
 PrivateTmp=yes
 NoNewPrivileges=yes
+ProtectControlGroups=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
+UMask=0022
 
 [Install]
 WantedBy=multi-user.target

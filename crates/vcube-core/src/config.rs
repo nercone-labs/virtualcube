@@ -423,6 +423,24 @@ impl VmConfig {
         if self.name.trim().is_empty() {
             return bad("the name is empty");
         }
+        // A NUL cannot be passed in an argument: QEMU could not even be started.
+        let nul = |text: &str| text.contains('\0');
+        let path_nul = |path: &std::path::Path| path.as_os_str().as_encoded_bytes().contains(&0);
+        let mut paths = self.disks.iter().map(|d| &d.path).chain(&self.cdroms).chain(self.passthrough.pci.iter().filter_map(|p| p.rom.as_ref()));
+        if nul(&self.name) || nul(&self.cpu.model) || paths.any(|p| path_nul(p)) || self.gpu.render_node.as_deref().is_some_and(path_nul) {
+            return bad("a name or path contains a NUL character");
+        }
+        // TOML and QEMU's JSON options hold text only.
+        let mut paths = self.disks.iter().map(|d| &d.path).chain(&self.cdroms).chain(self.passthrough.pci.iter().filter_map(|p| p.rom.as_ref()));
+        if let Some(p) = paths.find(|p| p.to_str().is_none()).or(self.gpu.render_node.as_ref().filter(|p| p.to_str().is_none())) {
+            return bad(&format!("the path {} is not valid UTF-8: rename the file", p.display()));
+        }
+        if let Some(p) = self.camera.device.as_ref().filter(|p| p.to_str().is_none()) {
+            return bad(&format!("the path {} is not valid UTF-8", p.display()));
+        }
+        if self.cpu.model.trim().is_empty() {
+            return bad("the CPU model is empty");
+        }
         if self.cpu.vcpus == 0 || self.cpu.vcpus > 512 {
             return bad("virtual CPUs must be between 1 and 512");
         }
@@ -435,6 +453,19 @@ impl VmConfig {
         if self.memory.size_mib < 128 {
             return bad("memory must be at least 128 MiB");
         }
+        if self.memory.size_mib > MAX_MEMORY_MIB {
+            return bad("memory must be at most 16 TiB");
+        }
+        // It is a PCI BAR: a power of two, which the firmware must find room for.
+        if self.gpu.hostmem_mib != 0 && (!self.gpu.hostmem_mib.is_power_of_two() || self.gpu.hostmem_mib > MAX_GPU_HOSTMEM_MIB) {
+            return bad("the GPU's host memory must be 0, or a power of two up to 64 GiB (in MiB: 256, 512, 1024…)");
+        }
+        if self.disks.iter().any(|d| d.path.as_os_str().is_empty()) || self.cdroms.iter().any(|p| p.as_os_str().is_empty()) {
+            return bad("a disk or CD-ROM has no image path");
+        }
+        if self.passthrough.pci.iter().any(|p| p.rom.as_ref().is_some_and(|r| r.as_os_str().is_empty())) {
+            return bad("a PCI device's option ROM path is empty");
+        }
         if self.memory.hugepages && !self.memory.size_mib.is_multiple_of(2) {
             return bad("memory backed by huge pages must be a multiple of 2 MiB");
         }
@@ -442,23 +473,37 @@ impl VmConfig {
             return bad("Secure Boot needs UEFI firmware");
         }
         if self.cube.enabled {
-            let bytes = self.cube.shm_mib << 20;
-            if cube_protocol::layout::Layout::for_size(bytes).is_err() {
+            // Bounded first, so the shift cannot overflow.
+            if self.cube.shm_mib > 1024 || cube_protocol::layout::Layout::for_size(self.cube.shm_mib << 20).is_err() {
                 return bad("CUBE shared memory must be a power of two from 16 to 1024 MiB");
             }
         }
+        let mut macs = Vec::new();
         for nic in &self.network {
-            if parse_mac(&nic.mac).is_none() {
-                return bad(&format!("{} is not a MAC address", nic.mac));
+            let Some(mac) = parse_mac(&nic.mac) else { return bad(&format!("{} is not a MAC address", nic.mac)) };
+            if macs.contains(&mac) {
+                return bad(&format!("two network adapters have the MAC address {}", nic.mac));
+            }
+            macs.push(mac);
+            match &nic.mode {
+                NetMode::User => {}
+                NetMode::Bridge { bridge: name } | NetMode::Tap { ifname: name } => {
+                    if !valid_ifname(name) {
+                        return bad(&format!("{name:?} is not a network interface name"));
+                    }
+                }
             }
         }
         if self.gpu.mode == GpuMode::Passthrough && self.passthrough.pci.is_empty() {
             return bad("GPU passthrough needs a PCI device to pass through");
         }
+        let mut pci = Vec::new();
         for dev in &self.passthrough.pci {
-            if crate::host::pci::PciAddress::parse(&dev.address).is_none() {
-                return bad(&format!("{} is not a PCI address", dev.address));
+            let Some(addr) = crate::host::pci::PciAddress::parse(&dev.address) else { return bad(&format!("{} is not a PCI address", dev.address)) };
+            if pci.contains(&addr) {
+                return bad(&format!("{} is passed through twice", dev.address));
             }
+            pci.push(addr);
         }
         for dev in &self.passthrough.usb {
             match (&dev.id, &dev.port) {
@@ -481,6 +526,23 @@ impl VmConfig {
     pub fn to_toml(&self) -> String {
         toml::to_string_pretty(self).expect("configuration serializes")
     }
+}
+
+/// The most memory a machine can have: 16 TiB, more than any
+/// host QEMU runs on has, and far from overflowing when counted in bytes.
+pub const MAX_MEMORY_MIB: u64 = 16 << 20;
+
+/// The most host memory virtio-gpu may have for blob resources, in MiB: 64 GiB.
+pub const MAX_GPU_HOSTMEM_MIB: u64 = 64 << 10;
+
+/// A Linux network interface name: 1 to 15 bytes, no `/`, `:`, white space or NUL, and
+/// not `.` or `..`.
+pub fn valid_ifname(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() < 16
+        && name != "."
+        && name != ".."
+        && !name.bytes().any(|b| b == b'/' || b == b':' || b == 0 || b.is_ascii_whitespace() || b.is_ascii_control())
 }
 
 /// A locally administered unicast MAC address derived from the VM's ID, so it stays the same
@@ -566,6 +628,53 @@ mod tests {
     }
 
     #[test]
+    fn rejects_what_qemu_would_not_start_with() {
+        let base = VmConfig::new("x", GuestOs::Linux);
+        let disk = Disk {
+            path: "disk.qcow2".into(),
+            format: DiskFormat::Qcow2,
+            bus: DiskBus::Virtio,
+            cache: DiskCache::None,
+            discard: true,
+            readonly: false,
+            queues: 0,
+        };
+        let mut c = base.clone();
+        c.disks.push(disk.clone());
+        c.validate().unwrap();
+        c.disks[0].path = PathBuf::new();
+        assert!(c.validate().is_err());
+        let mut c = base.clone();
+        c.disks.push(Disk { path: "a\0b".into(), ..disk.clone() });
+        assert!(c.validate().is_err());
+        let mut c = base.clone();
+        c.name = "a\0b".into();
+        assert!(c.validate().is_err());
+        let mut c = base.clone();
+        c.cpu.model = String::new();
+        assert!(c.validate().is_err());
+        let mut c = base.clone();
+        c.memory.size_mib = u64::MAX;
+        assert!(c.validate().is_err());
+        let mut c = base.clone();
+        c.network.push(c.network[0].clone());
+        assert!(c.validate().is_err());
+        c.network[1].mac = mac_from_uuid(c.id, 1);
+        c.validate().unwrap();
+        c.network[1].mode = NetMode::Tap { ifname: "a/b".into() };
+        assert!(c.validate().is_err());
+        c.network[1].mode = NetMode::Bridge { bridge: String::new() };
+        assert!(c.validate().is_err());
+        c.network[1].mode = NetMode::Bridge { bridge: "virbr0".into() };
+        c.validate().unwrap();
+        let mut c = base.clone();
+        let dev = PciPassthrough { address: "0000:01:00.0".into(), rom: None, primary: false };
+        c.passthrough.pci = vec![dev.clone(), PciPassthrough { address: "01:00.0".into(), ..dev }];
+        assert!(c.validate().is_err());
+        assert!(valid_ifname("vcube0") && valid_ifname("br-lan") && !valid_ifname("a-name-that-is-too-long") && !valid_ifname(".."));
+    }
+
+    #[test]
     fn parsers() {
         assert_eq!(parse_mac("52:54:00:ab:cd:ef"), Some([0x52, 0x54, 0, 0xab, 0xcd, 0xef]));
         assert_eq!(parse_mac("52:54:00:ab:cd"), None);
@@ -576,5 +685,23 @@ mod tests {
         assert_eq!(parse_usb_port("3-"), None);
         let id = Uuid::new_v4();
         assert!(parse_mac(&mac_from_uuid(id, 0)).is_some());
+    }
+
+    #[test]
+    fn gpu_memory_and_paths() {
+        let mut c = VmConfig::new("x", GuestOs::Linux);
+        c.gpu.hostmem_mib = 3000;
+        assert!(c.validate().is_err());
+        c.gpu.hostmem_mib = 0;
+        assert!(c.validate().is_ok());
+        c.gpu.hostmem_mib = 128 << 10;
+        assert!(c.validate().is_err());
+        c.gpu.hostmem_mib = 4096;
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            c.cdroms.push(std::path::PathBuf::from(std::ffi::OsStr::from_bytes(b"caf\xe9.iso")));
+            assert!(c.validate().is_err());
+        }
     }
 }

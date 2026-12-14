@@ -106,10 +106,14 @@ fn signal(fd: &OwnedFd) {
 }
 
 impl Inner {
-    /// Writes a fresh header and empties both rings.
+    /// Writes a fresh header and empties both rings. Both ring handles are locked meanwhile,
+    /// so no host thread is halfway through a record when the counters go back to zero.
     fn reset_shm(&self, generation: u32) {
-        // SAFETY: the rings and header lie inside the mapping (the layout is valid); neither
-        // ring is in use by the guest while its driver resets the device.
+        let _tx = self.tx.lock();
+        let _rx = self.rx.lock();
+        // SAFETY: the rings and header lie inside the mapping (the layout is valid); the guest
+        // does not use the rings while its driver resets the device, and no host thread does
+        // while the locks are held.
         unsafe {
             ring::reset(self.shm.at(self.layout.h2g_offset));
             ring::reset(self.shm.at(self.layout.g2h_offset));
@@ -285,6 +289,9 @@ impl vfio_user::Device for CubeDevice {
     }
 
     fn read(&mut self, region: u32, offset: u64, data: &mut [u8]) -> io::Result<()> {
+        if data.is_empty() {
+            return Ok(());
+        }
         let len = data.len() as u64;
         match region {
             0 => {
@@ -298,8 +305,9 @@ impl vfio_user::Device for CubeDevice {
             }
             1 => data.fill(0),
             2 => {
-                let end = offset.checked_add(len).filter(|&e| e <= self.inner.shm.size as u64).ok_or_else(|| io::Error::from_raw_os_error(libc::EINVAL))?;
-                let _ = end;
+                if offset.checked_add(len).is_none_or(|e| e > self.inner.shm.size as u64) {
+                    return Err(io::Error::from_raw_os_error(libc::EINVAL));
+                }
                 // SAFETY: inside the mapping.
                 unsafe { std::ptr::copy_nonoverlapping(self.inner.shm.at(offset).as_ptr(), data.as_mut_ptr(), data.len()) };
             }
@@ -311,7 +319,8 @@ impl vfio_user::Device for CubeDevice {
                 if regs.irq_status & !regs.irq_mask != 0 {
                     config[0x06] |= 1 << 3;
                 }
-                match config.get(offset as usize..(offset + len) as usize) {
+                let range = offset.checked_add(len).and_then(|end| Some(usize::try_from(offset).ok()?..usize::try_from(end).ok()?));
+                match range.and_then(|r| config.get(r)) {
                     Some(src) => data.copy_from_slice(src),
                     None => data.fill(0),
                 }
@@ -322,6 +331,9 @@ impl vfio_user::Device for CubeDevice {
     }
 
     fn write(&mut self, region: u32, offset: u64, data: &[u8]) -> io::Result<()> {
+        if data.is_empty() {
+            return Ok(());
+        }
         match region {
             0 => {
                 if offset.is_multiple_of(4) && data.len() == 4 {
@@ -345,7 +357,7 @@ impl vfio_user::Device for CubeDevice {
                 let regs = &mut *guard;
                 let was_disabled = regs.config[0x05] & INTX_DISABLE != 0;
                 for (i, &byte) in data.iter().enumerate() {
-                    let at = offset as usize + i;
+                    let Some(at) = usize::try_from(offset).ok().and_then(|o| o.checked_add(i)) else { break };
                     if matches!(at, 0x04 | 0x05 | 0x3C) {
                         regs.config[at] = byte;
                     }
@@ -421,26 +433,82 @@ impl vfio_user::Device for CubeDevice {
     }
 }
 
-/// Serves the device on `path` for each QEMU that connects, until the listener fails.
-pub fn serve(path: &Path, mut device: CubeDevice) -> io::Result<std::thread::JoinHandle<()>> {
-    let _ = std::fs::remove_file(path);
-    let listener = UnixListener::bind(path)?;
-    std::thread::Builder::new().name("cube-vfio-user".into()).spawn(move || {
-        for conn in listener.incoming() {
-            match conn {
-                Ok(sock) => {
-                    if let Err(e) = vfio_user::serve(sock, &mut device) {
-                        log::warn!("CUBE device connection ended: {e}");
-                    }
-                    vfio_user::Device::reset(&mut device);
-                }
-                Err(e) => {
-                    log::warn!("CUBE device listener failed: {e}");
-                    return;
-                }
+/// The vfio-user server of a device; stopping it (or dropping it) ends its thread and the
+/// connection, which lets the device and its shared memory go.
+pub struct Server {
+    stopping: Arc<AtomicBool>,
+    listener: Arc<OwnedFd>,
+    conn: Arc<Mutex<Option<OwnedFd>>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Server {
+    pub fn stop(&mut self) {
+        self.stopping.store(true, Ordering::SeqCst);
+        // SAFETY: shutting down sockets this server owns; accept() and recvmsg() return.
+        unsafe {
+            libc::shutdown(self.listener.as_raw_fd(), libc::SHUT_RDWR);
+            if let Some(c) = self.conn.lock().as_ref() {
+                libc::shutdown(c.as_raw_fd(), libc::SHUT_RDWR);
             }
         }
-    })
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// Serves the device on `path` for each QEMU that connects, until stopped.
+pub fn serve(path: &Path, mut device: CubeDevice) -> io::Result<Server> {
+    let _ = std::fs::remove_file(path);
+    let listener = UnixListener::bind(path)?;
+    let listener_fd = Arc::new(OwnedFd::from(listener.try_clone()?));
+    let stopping = Arc::new(AtomicBool::new(false));
+    let conn: Arc<Mutex<Option<OwnedFd>>> = Arc::default();
+    let thread = {
+        let (stopping, conn) = (stopping.clone(), conn.clone());
+        std::thread::Builder::new().name("cube-vfio-user".into()).spawn(move || {
+            for sock in listener.incoming() {
+                if stopping.load(Ordering::SeqCst) {
+                    break;
+                }
+                match sock {
+                    Ok(sock) => {
+                        {
+                            let mut c = conn.lock();
+                            *c = sock.try_clone().ok().map(OwnedFd::from);
+                            // A stop() that came between accept and here saw no connection
+                            // to shut down: shut it here, so the serving below ends at once.
+                            if stopping.load(Ordering::SeqCst) {
+                                let _ = sock.shutdown(std::net::Shutdown::Both);
+                            }
+                        }
+                        if let Err(e) = vfio_user::serve(sock, &mut device)
+                            && !stopping.load(Ordering::SeqCst)
+                        {
+                            log::warn!("CUBE device connection ended: {e}");
+                        }
+                        *conn.lock() = None;
+                        vfio_user::Device::reset(&mut device);
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                    Err(e) => {
+                        if !stopping.load(Ordering::SeqCst) {
+                            log::warn!("CUBE device listener failed: {e}");
+                        }
+                        break;
+                    }
+                }
+            }
+        })?
+    };
+    Ok(Server { stopping, listener: listener_fd, conn, thread: Some(thread) })
 }
 
 /// Why a message could not be sent.
@@ -471,15 +539,20 @@ impl CubeHost {
 
     /// Sends a message, waiting up to `timeout` for room in the ring.
     pub fn send(&self, msg: &Message<'_>, timeout: Duration) -> Result<(), SendError> {
-        if !self.guest_ready() {
-            return Err(SendError::NotReady);
-        }
         let deadline = Instant::now() + timeout;
         let len = msg.encoded_len();
         loop {
-            let result = self.inner.tx.lock().push_with(len as u32, |buf| {
-                msg.encode(buf).expect("sized");
-            });
+            let result = {
+                // Checked with the ring locked: a reset clears `ready` before it takes the
+                // lock to empty the ring, so a message is never left in a fresh ring.
+                let mut tx = self.inner.tx.lock();
+                if !self.guest_ready() {
+                    return Err(SendError::NotReady);
+                }
+                tx.push_with(len as u32, |buf| {
+                    msg.encode(buf).expect("sized");
+                })
+            };
             match result {
                 Ok(wake) => {
                     if wake {
@@ -533,14 +606,31 @@ impl CubeHost {
         }
     }
 
+    /// Calls `f` with the first `len` bytes of surface slot `slot`, or returns `None` when
+    /// the slot does not exist or is smaller. The guest owns what it wrote there until the
+    /// slot is released, but it is still the guest's memory: `f` must treat the bytes as
+    /// untrusted and copy what it keeps.
+    pub fn with_slot<R>(&self, slot: u32, len: usize, f: impl FnOnce(&[u8]) -> R) -> Option<R> {
+        let l = self.inner.layout;
+        let base = l.slot_offset(slot)?;
+        if len > l.slot_size as usize {
+            return None;
+        }
+        // SAFETY: inside the slot, inside the mapping, which lives as long as `self`.
+        let bytes = unsafe { std::slice::from_raw_parts(self.inner.shm.at(base).as_ptr(), len) };
+        Some(f(bytes))
+    }
+
     /// Copies `dst.len()` bytes from surface slot `slot` at `offset`.
     pub fn read_slot(&self, slot: u32, offset: usize, dst: &mut [u8]) -> bool {
         let l = self.inner.layout;
         let Some(base) = l.slot_offset(slot) else { return false };
-        if offset + dst.len() > l.slot_size as usize {
+        if offset.checked_add(dst.len()).is_none_or(|end| end > l.slot_size as usize) {
             return false;
         }
-        // SAFETY: inside the slot, which the guest does not write until it is released.
+        // SAFETY: inside the slot, inside the mapping, which lives as long as `self`. The
+        // guest should not write the slot until it is released, but nothing stops it: such a
+        // guest only makes the copied bytes wrong, as they are copied and never referenced.
         unsafe { std::ptr::copy_nonoverlapping(self.inner.shm.at(base + offset as u64).as_ptr(), dst.as_mut_ptr(), dst.len()) };
         true
     }
@@ -552,7 +642,9 @@ impl CubeHost {
         if src.len() > l.slot_size as usize {
             return false;
         }
-        // SAFETY: inside the slot, which the host owns.
+        // SAFETY: inside the slot, inside the mapping, which lives as long as `self`. The
+        // caller waits for the guest to release the slot, but the guest may still read it
+        // meanwhile (it then sees a torn frame); nothing here depends on what it does.
         unsafe { std::ptr::copy_nonoverlapping(src.as_ptr(), self.inner.shm.at(base).as_ptr(), src.len()) };
         true
     }
@@ -595,6 +687,20 @@ mod tests {
         assert_eq!(c[MSIX_CAP], 0x11);
         assert_eq!(dev.region_info(2).size, pci::SHM_MIN_SIZE);
         assert!(dev.region_info(2).mmap_fd.is_some());
+    }
+
+    /// Accesses at the edges, or with offsets that overflow, fail or do nothing; none panics.
+    #[test]
+    fn edge_accesses() {
+        let (mut dev, _host, _events) = new(pci::SHM_MIN_SIZE, features::ALL).unwrap();
+        dev.read(2, pci::SHM_MIN_SIZE, &mut []).unwrap();
+        dev.write(2, pci::SHM_MIN_SIZE, &[]).unwrap();
+        assert!(dev.read(2, pci::SHM_MIN_SIZE, &mut [0]).is_err());
+        assert!(dev.read(2, u64::MAX, &mut [0]).is_err());
+        let mut b = [1u8; 4];
+        dev.read(vfio_user::region::CONFIG, u64::MAX - 1, &mut b).unwrap();
+        assert_eq!(b, [0; 4]);
+        dev.write(vfio_user::region::CONFIG, u64::MAX - 1, &[1, 2, 3, 4]).unwrap();
     }
 
     /// The guest's view, through the vfio-user regions, against the host API.

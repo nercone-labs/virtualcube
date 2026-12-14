@@ -20,6 +20,7 @@ typedef struct _DEVICE_CONTEXT {
     SIZE_T ShmLength;
     WDFQUEUE WaitQueue;
     WDFSPINLOCK Lock;
+    WDFWAITLOCK MapLock; /* serializes IOCTL_CUBE_MAP_SHM, which may not run twice at once */
     LONG PendingCauses;
 } DEVICE_CONTEXT, *PDEVICE_CONTEXT;
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(DEVICE_CONTEXT, DeviceGetContext)
@@ -27,6 +28,7 @@ WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(DEVICE_CONTEXT, DeviceGetContext)
 typedef struct _FILE_CONTEXT {
     PMDL Mdl;
     PVOID UserAddress;
+    SIZE_T Size; /* of this mapping, which outlives a re-mapping of the BAR */
 } FILE_CONTEXT, *PFILE_CONTEXT;
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(FILE_CONTEXT, FileGetContext)
 
@@ -88,6 +90,12 @@ NTSTATUS CubeEvtDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INIT DeviceI
     RtlZeroMemory(ctx, sizeof(*ctx));
 
     status = WdfSpinLockCreate(WDF_NO_OBJECT_ATTRIBUTES, &ctx->Lock);
+    if (!NT_SUCCESS(status)) {
+        return status;
+    }
+    WDF_OBJECT_ATTRIBUTES_INIT(&attributes);
+    attributes.ParentObject = device;
+    status = WdfWaitLockCreate(&attributes, &ctx->MapLock);
     if (!NT_SUCCESS(status)) {
         return status;
     }
@@ -184,11 +192,18 @@ BOOLEAN CubeEvtIsr(_In_ WDFINTERRUPT Interrupt, _In_ ULONG MessageID)
     WDF_INTERRUPT_INFO_INIT(&info);
     WdfInterruptGetInfo(Interrupt, &info);
     if (info.MessageSignaled) {
+        if (MessageID >= 32) {
+            return FALSE;
+        }
         causes = 1u << MessageID;
     } else {
-        /* A shared line: claim it only when the device has a cause; reading clears it. */
+        /* A shared line: claim it only when the device has a cause; reading clears it. All
+         * ones is what a device that is gone (surprise removal) reads as. */
+        if (ctx->Regs == NULL) {
+            return FALSE;
+        }
         causes = READ_REGISTER_ULONG((PULONG)((PUCHAR)ctx->Regs + CUBE_REG_IRQ_STATUS));
-        if (causes == 0) {
+        if (causes == 0 || causes == 0xFFFFFFFF) {
             return FALSE;
         }
     }
@@ -197,11 +212,27 @@ BOOLEAN CubeEvtIsr(_In_ WDFINTERRUPT Interrupt, _In_ ULONG MessageID)
     return TRUE;
 }
 
+/* Completes every waiting IOCTL_CUBE_WAIT_IRQ with the pending causes (the first waiter gets
+ * them, the others 0). Runs at DISPATCH_LEVEL (from the DPC) or PASSIVE_LEVEL. Output
+ * buffers were checked before the requests were queued. */
+static VOID CubeCompleteWaiters(_In_ PDEVICE_CONTEXT ctx)
+{
+    WDFREQUEST request;
+    while (NT_SUCCESS(WdfIoQueueRetrieveNextRequest(ctx->WaitQueue, &request))) {
+        PULONG out = NULL;
+        if (NT_SUCCESS(WdfRequestRetrieveOutputBuffer(request, sizeof(ULONG), (PVOID *)&out, NULL))) {
+            *out = (ULONG)InterlockedExchange(&ctx->PendingCauses, 0);
+            WdfRequestCompleteWithInformation(request, STATUS_SUCCESS, sizeof(ULONG));
+        } else {
+            WdfRequestComplete(request, STATUS_BUFFER_TOO_SMALL);
+        }
+    }
+}
+
 VOID CubeEvtDpc(_In_ WDFINTERRUPT Interrupt, _In_ WDFOBJECT AssociatedObject)
 {
     PINTERRUPT_CONTEXT ictx = InterruptGetContext(Interrupt);
     PDEVICE_CONTEXT ctx = DeviceGetContext((WDFDEVICE)AssociatedObject);
-    WDFREQUEST request;
     ULONG causes;
 
     WdfInterruptAcquireLock(Interrupt);
@@ -211,16 +242,7 @@ VOID CubeEvtDpc(_In_ WDFINTERRUPT Interrupt, _In_ WDFOBJECT AssociatedObject)
 
     InterlockedOr(&ctx->PendingCauses, (LONG)causes);
     /* Wake every waiter; a cause with no waiter stays pending for the next one. */
-    while (NT_SUCCESS(WdfIoQueueRetrieveNextRequest(ctx->WaitQueue, &request))) {
-        PULONG out = NULL;
-        ULONG pending = (ULONG)InterlockedExchange(&ctx->PendingCauses, 0);
-        if (NT_SUCCESS(WdfRequestRetrieveOutputBuffer(request, sizeof(ULONG), (PVOID *)&out, NULL))) {
-            *out = pending;
-            WdfRequestCompleteWithInformation(request, STATUS_SUCCESS, sizeof(ULONG));
-        } else {
-            WdfRequestComplete(request, STATUS_BUFFER_TOO_SMALL);
-        }
-    }
+    CubeCompleteWaiters(ctx);
 }
 
 /* Mapping into a process must happen in that process: IOCTL_CUBE_MAP_SHM is handled here,
@@ -243,19 +265,28 @@ VOID CubeEvtIoInCallerContext(_In_ WDFDEVICE Device, _In_ WDFREQUEST Request)
         return;
     }
 
+    /* The mapping goes into the requesting process's user space: only for user-mode callers. */
+    if (WdfRequestGetRequestorMode(Request) != UserMode) {
+        WdfRequestComplete(Request, STATUS_INVALID_DEVICE_REQUEST);
+        return;
+    }
     fctx = FileGetContext(WdfRequestGetFileObject(Request));
     status = WdfRequestRetrieveOutputBuffer(Request, sizeof(*out), (PVOID *)&out, NULL);
     if (!NT_SUCCESS(status)) {
         WdfRequestComplete(Request, status);
         return;
     }
+    /* Two threads of one process asking at once must not both map (and leak a mapping). */
+    (VOID)WdfWaitLockAcquire(ctx->MapLock, NULL);
     if (fctx->UserAddress == NULL) {
-        if (ctx->Shm == NULL) {
+        if (ctx->Shm == NULL || ctx->ShmLength == 0 || ctx->ShmLength > MAXULONG) {
+            WdfWaitLockRelease(ctx->MapLock);
             WdfRequestComplete(Request, STATUS_DEVICE_NOT_READY);
             return;
         }
         fctx->Mdl = IoAllocateMdl(ctx->Shm, (ULONG)ctx->ShmLength, FALSE, FALSE, NULL);
         if (fctx->Mdl == NULL) {
+            WdfWaitLockRelease(ctx->MapLock);
             WdfRequestComplete(Request, STATUS_INSUFFICIENT_RESOURCES);
             return;
         }
@@ -268,12 +299,15 @@ VOID CubeEvtIoInCallerContext(_In_ WDFDEVICE Device, _In_ WDFREQUEST Request)
         if (fctx->UserAddress == NULL) {
             IoFreeMdl(fctx->Mdl);
             fctx->Mdl = NULL;
+            WdfWaitLockRelease(ctx->MapLock);
             WdfRequestComplete(Request, STATUS_INSUFFICIENT_RESOURCES);
             return;
         }
+        fctx->Size = ctx->ShmLength;
     }
     out->Address = (ULONGLONG)(ULONG_PTR)fctx->UserAddress;
-    out->Size = ctx->ShmLength;
+    out->Size = fctx->Size;
+    WdfWaitLockRelease(ctx->MapLock);
     WdfRequestCompleteWithInformation(Request, STATUS_SUCCESS, sizeof(*out));
 }
 
@@ -298,6 +332,11 @@ VOID CubeEvtIoDeviceControl(_In_ WDFQUEUE Queue, _In_ WDFREQUEST Request, _In_ s
     ULONG_PTR information = 0;
     UNREFERENCED_PARAMETER(OutputLength);
     UNREFERENCED_PARAMETER(InputLength);
+
+    if (ctx->Regs == NULL && IoControlCode != IOCTL_CUBE_WAIT_IRQ) {
+        WdfRequestComplete(Request, STATUS_DEVICE_NOT_READY);
+        return;
+    }
 
     switch (IoControlCode) {
     case IOCTL_CUBE_READ_REG: {
@@ -331,17 +370,25 @@ VOID CubeEvtIoDeviceControl(_In_ WDFQUEUE Queue, _In_ WDFREQUEST Request, _In_ s
     }
     case IOCTL_CUBE_WAIT_IRQ: {
         PULONG out = NULL;
-        ULONG pending = (ULONG)InterlockedExchange(&ctx->PendingCauses, 0);
+        ULONG pending;
+        /* Check the buffer before taking the causes, so a bad request loses none. */
+        status = WdfRequestRetrieveOutputBuffer(Request, sizeof(ULONG), (PVOID *)&out, NULL);
+        if (!NT_SUCCESS(status)) {
+            break;
+        }
+        pending = (ULONG)InterlockedExchange(&ctx->PendingCauses, 0);
         if (pending != 0) {
-            status = WdfRequestRetrieveOutputBuffer(Request, sizeof(ULONG), (PVOID *)&out, NULL);
-            if (NT_SUCCESS(status)) {
-                *out = pending;
-                information = sizeof(ULONG);
-            }
+            *out = pending;
+            information = sizeof(ULONG);
             break;
         }
         status = WdfRequestForwardToIoQueue(Request, ctx->WaitQueue);
         if (NT_SUCCESS(status)) {
+            /* An interrupt between the check above and the forward found no waiter: its
+             * causes are pending, so complete the waiter now rather than at the next one. */
+            if (InterlockedCompareExchange(&ctx->PendingCauses, 0, 0) != 0) {
+                CubeCompleteWaiters(ctx);
+            }
             return; /* completed by the DPC, or cancelled */
         }
         break;

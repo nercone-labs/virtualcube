@@ -22,7 +22,7 @@ fn agent_talks_to_host() {
     std::fs::create_dir_all(&dir).unwrap();
     let sock = dir.join("cube.sock");
     let (device, host, events) = cube_device::new(pci::SHM_DEFAULT_SIZE, features::ALL).unwrap();
-    cube_device::serve(&sock, device).unwrap();
+    let _server = cube_device::serve(&sock, device).unwrap();
     let console = dir.join("console.log");
     let mut qemu = Command::new("qemu-system-x86_64")
         .args(["-nodefaults", "-no-user-config", "-display", "none", "-m", "512", "-smp", "2"])
