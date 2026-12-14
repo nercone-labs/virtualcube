@@ -182,5 +182,5 @@ The engine reads `~/.config/virtualcube/engine.toml` when it starts. Every key i
 |---|---|---|
 | `machines_dir` | `~/.local/share/virtualcube/machines` | Where machines are kept |
 | `qemu` | (none) | The QEMU machines run with unless one needs what only another QEMU has |
-| `shutdown_timeout_s` | `60` | How long a guest may take to shut down when the engine stops (at logout), or for `vcube stop --wait`, before it is turned off |
+| `shutdown_timeout_s` | `180` | How long a guest may take to shut down when the engine stops (at logout), or for `vcube stop --wait`, before it is turned off |
 | `idle_exit_s` | `30` | When the engine was started by a client: how long it waits with no client and no running machine before it exits |

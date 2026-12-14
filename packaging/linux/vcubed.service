@@ -12,10 +12,10 @@ Type=simple
 ExecStart=/usr/libexec/virtualcube/vcubed
 Restart=on-failure
 RestartSec=2
-# The engine shuts its machines down itself (they may take a minute): only it is told to
-# stop, and whatever is left is ended after the timeout.
+# The engine shuts its machines down itself (each may take up to shutdown_timeout_s, 180 s
+# by default): only it is told to stop, and whatever is left is ended after the timeout.
 KillMode=mixed
-TimeoutStopSec=120
+TimeoutStopSec=240
 
 [Install]
 WantedBy=default.target

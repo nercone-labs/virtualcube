@@ -105,6 +105,11 @@ pub struct Launch {
     pub sidecars: Vec<Sidecar>,
     /// The UEFI variable store to create from `.1` before the first start: (template, store).
     pub vars: Option<(PathBuf, PathBuf)>,
+    /// QEMU renders with OpenGL and must not be left to exit by itself: its display
+    /// cleanup crashes on exit with virglrenderer (QEMU 11.1 with Mesa 26). It runs with
+    /// `-no-shutdown`, so a guest that powers off is paused (which flushes the disks), and
+    /// it is then killed; it is turned off the same way.
+    pub kill_on_exit: bool,
 }
 
 /// The file name of the UEFI variable store in the VM's directory.
@@ -178,8 +183,12 @@ pub fn build(input: &LaunchInputs<'_>) -> Result<Launch, Error> {
     // cannot be one a root port above is given explicitly.
     b.cube();
     b.sandbox();
+    let kill_on_exit = input.config.gpu.mode == GpuMode::Virtio3d;
+    if kill_on_exit {
+        b.args.push("-no-shutdown".into());
+    }
     b.args.extend(input.config.advanced.extra_args.iter().cloned());
-    Ok(Launch { args: b.args, sidecars: b.sidecars, vars: b.vars })
+    Ok(Launch { args: b.args, sidecars: b.sidecars, vars: b.vars, kill_on_exit })
 }
 
 struct Builder<'a> {
@@ -514,7 +523,7 @@ impl Builder<'_> {
                 // with virgl: `adapt` clears it there) the guest gets plain virgl.
                 if c.gpu.hostmem_mib > 0 {
                     gpu["blob"] = json!(true);
-                    gpu["hostmem"] = json!(format!("{}M", c.gpu.hostmem_mib));
+                    gpu["hostmem"] = json!(c.gpu.hostmem_mib << 20);
                     if c.gpu.venus {
                         gpu["venus"] = json!(true);
                     }
@@ -700,14 +709,19 @@ impl Builder<'_> {
         }
     }
 
-    /// QEMU need not create processes or change its privileges. With a bridge there is no
-    /// sandbox: the seccomp filter sets no_new_privs, so the setuid qemu-bridge-helper QEMU
-    /// runs could not open the tap.
+    /// QEMU need not change its privileges, nor create processes, unless the guest has
+    /// Venus: virglrenderer runs Vulkan in a render server it forks, which calls setpgid
+    /// (one of the calls `elevateprivileges=deny` kills; `children` stops the server too)
+    /// and execs. QEMU runs as the user, so there is no privilege to give up. With a
+    /// bridge there is no sandbox: the filter sets no_new_privs, so the setuid
+    /// qemu-bridge-helper QEMU runs could not open the tap.
     fn sandbox(&mut self) {
         if !self.input.sandbox || self.c.network.iter().any(|n| matches!(n.mode, NetMode::Bridge { .. })) {
             return;
         }
-        self.opt("-sandbox", "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny");
+        let venus = self.c.gpu.mode == GpuMode::Virtio3d && self.c.gpu.venus && self.c.gpu.hostmem_mib > 0;
+        let (privileges, spawn) = if venus { ("allow", "allow") } else { ("deny", "deny") };
+        self.opt("-sandbox", format!("on,obsolete=deny,elevateprivileges={privileges},spawn={spawn},resourcecontrol=deny"));
     }
 }
 
@@ -778,7 +792,9 @@ mod tests {
         assert!(!has(&l, "-cpu", "hv-relaxed"));
         assert!(has(&l, "-display", "egl-headless,rendernode=/dev/dri/renderD128"));
         assert!(has(&l, "-netdev", "stream,id=net0,server=off,addr.type=unix,addr.path=/run/user/1000/virtualcube/x/net0.sock"));
-        assert!(has(&l, "-sandbox", "spawn=deny"));
+        // Venus spawns virglrenderer's render server.
+        assert!(has(&l, "-sandbox", "elevateprivileges=allow,spawn=allow"));
+        assert!(l.kill_on_exit && l.args.iter().any(|a| a == "-no-shutdown"));
         let d = devices(&l);
         let blk = d.iter().find(|d| d["driver"] == "virtio-blk-pci").unwrap();
         assert_eq!(blk["num-queues"], 4);
@@ -839,6 +855,7 @@ mod tests {
         let l = launch(&c);
         assert!(has(&l, "-netdev", "vhost=on,queues=16"));
         assert!(has(&l, "-sandbox", "spawn=deny"));
+        assert!(!l.kill_on_exit && !l.args.iter().any(|a| a == "-no-shutdown"));
         let d = devices(&l);
         let net = d.iter().find(|d| d["driver"] == "virtio-net-pci").unwrap();
         assert_eq!(net["vectors"], 34);
@@ -1030,7 +1047,7 @@ mod tests {
         let mut c = VmConfig::new("gpu", GuestOs::Linux);
         let gpu = |l: &Launch| devices(l).into_iter().find(|d| d["driver"] == "virtio-vga-gl").unwrap();
         let g = gpu(&launch(&c));
-        assert_eq!((g["blob"].clone(), g["hostmem"].clone(), g["venus"].clone()), (json!(true), json!("4096M"), json!(true)));
+        assert_eq!((g["blob"].clone(), g["hostmem"].clone(), g["venus"].clone()), (json!(true), json!(4096u64 << 20), json!(true)));
         c.gpu.hostmem_mib = 0;
         let g = gpu(&launch(&c));
         assert!(g.get("blob").is_none() && g.get("hostmem").is_none() && g.get("venus").is_none());

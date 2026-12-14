@@ -109,7 +109,7 @@ impl Client {
                 log_debug(&format!("starting the engine ({e})"));
                 spawn_engine()?;
                 // A previous engine may still be shutting its machines down.
-                Self::wait_for(socket, Duration::from_secs(120))?
+                Self::wait_for(socket, Duration::from_secs(240))?
             }
             Err(source) => return Err(ClientError::Connect { path: socket.to_owned(), source }),
         };

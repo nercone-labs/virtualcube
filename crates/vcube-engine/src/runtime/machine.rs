@@ -159,6 +159,8 @@ pub struct Machine {
     /// VirtualCUBE asked QEMU to quit (or killed it): how it exits then is logged, not shown
     /// to the user, whose machine was turned off as asked.
     quit_requested: AtomicBool,
+    /// QEMU is paused and killed rather than left to exit ([`qemu::Launch::kill_on_exit`]).
+    kill_on_exit: bool,
     /// The clipboard text last exchanged, so a change is not echoed back.
     clipboard: Mutex<String>,
     /// USB devices plugged in while running, by their QEMU IDs.
@@ -172,7 +174,7 @@ pub struct Machine {
     usage: Mutex<(Instant, (u64, u64, u64), Usage)>,
     started: Instant,
     /// Held while the machine runs: an exclusive lock on its directory.
-    _lock: File,
+    lock: Mutex<Option<File>>,
 }
 
 /// The longest path the runtime directory may have: a Unix socket's path has at most 107
@@ -542,6 +544,10 @@ impl Machine {
         let (qmp, qmp_events) = match qmp {
             Ok(q) => q,
             Err(e) => {
+                // The guest has not run: there is nothing to flush.
+                if launch.kill_on_exit {
+                    qemu.signal(libc::SIGKILL);
+                }
                 qemu.terminate(Duration::from_secs(2));
                 return Err(StartError::Host(format!("QEMU did not start: {e}\n{}", log_tail(&run.log, 20))));
             }
@@ -588,13 +594,14 @@ impl Machine {
             state: AtomicU8::new(RunState::Running as u8),
             stopped: AtomicBool::new(false),
             quit_requested: AtomicBool::new(false),
+            kill_on_exit: launch.kill_on_exit,
             clipboard: Mutex::new(String::new()),
             hotplugged: Mutex::new(Vec::new()),
             started_usb: Mutex::new(started_usb),
             camera_slot_free: AtomicBool::new(true),
             usage: Mutex::new((Instant::now(), (0, 0, 0), Usage::default())),
             started: Instant::now(),
-            _lock: lock,
+            lock: Mutex::new(Some(lock)),
             entry,
         });
 
@@ -655,6 +662,7 @@ impl Machine {
             let mut error = (!status.success()).then(|| format!("QEMU exited with {status}: {}", log_tail(&m.run.log, 5)));
             if m.quit_requested.load(Ordering::SeqCst)
                 && let Some(e) = error.take()
+                && !m.kill_on_exit
             {
                 log::warn!("{}: after being turned off, {e}", m.entry.config.name);
             }
@@ -668,6 +676,14 @@ impl Machine {
         let _ = std::thread::Builder::new().name("qmp-events".into()).spawn(move || {
             for e in qmp_events {
                 match e.name.as_str() {
+                    // The guest powered off and QEMU, with -no-shutdown, pauses it: once
+                    // paused, with its disks flushed, QEMU is ended.
+                    "SHUTDOWN" if m.kill_on_exit => {
+                        m.quit_requested.store(true, Ordering::SeqCst);
+                        m.set_state(RunState::Stopping);
+                        m.signal.notify();
+                    }
+                    "STOP" if m.kill_on_exit && m.quit_requested.load(Ordering::SeqCst) => m.qemu.signal(libc::SIGKILL),
                     "STOP" if m.state() != RunState::Stopping => {
                         m.set_state(RunState::Paused);
                         m.emit(MachineEvent::Paused);
@@ -1029,6 +1045,9 @@ impl Machine {
             s.terminate(Duration::from_secs(2));
         }
         let _ = std::fs::remove_dir_all(&self.run.dir);
+        // QEMU and its helpers have ended: the machine's directory is free again, though
+        // threads that end on their own may still hold this machine for a moment.
+        self.lock.lock().take();
     }
 
     /// What QEMU uses now. Call it every second or two: rates are measured between calls.
@@ -1087,12 +1106,27 @@ impl Machine {
         self.quit_requested.store(true, Ordering::SeqCst);
         self.set_state(RunState::Stopping);
         self.signal.notify();
+        if self.kill_on_exit {
+            self.end_qemu();
+            return;
+        }
         // QEMU quits at once when asked; a QEMU that does not answer or does not exit is ended.
         // A QEMU that does not answer quickly is not waited for: it is ended.
         let asked = self.qmp.execute_with_timeout("quit", serde_json::Value::Null, Duration::from_secs(2)).is_ok();
         if !asked || self.qemu.wait(Some(Duration::from_secs(10))).is_none() {
             self.qemu.terminate(Duration::from_secs(3));
         }
+    }
+
+    /// Pauses the guest, which flushes its disks, and kills QEMU, for
+    /// [`qemu::Launch::kill_on_exit`].
+    fn end_qemu(&self) {
+        // `stop` answers once the guest is paused and its disks are flushed.
+        if let Err(e) = self.qmp.execute_with_timeout("stop", serde_json::Value::Null, Duration::from_secs(10)) {
+            log::warn!("{}: cannot pause before ending QEMU: {e}", self.entry.config.name);
+        }
+        self.qemu.signal(libc::SIGKILL);
+        self.qemu.wait(Some(Duration::from_secs(5)));
     }
 
     /// Shuts the guest down and waits up to `timeout` for it; turns it off after that.
@@ -1348,7 +1382,11 @@ impl Drop for Machine {
     fn drop(&mut self) {
         if !self.is_stopped() {
             self.quit_requested.store(true, Ordering::SeqCst);
-            self.qemu.terminate(Duration::from_secs(3));
+            if self.kill_on_exit {
+                self.end_qemu();
+            } else {
+                self.qemu.terminate(Duration::from_secs(3));
+            }
         }
         self.cleanup();
     }

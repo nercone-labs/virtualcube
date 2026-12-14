@@ -11,8 +11,9 @@ pub struct Settings {
     pub machines_dir: Option<PathBuf>,
     /// The QEMU machines run with unless one needs what only another QEMU has.
     pub qemu: Option<PathBuf>,
-    /// How long a guest may take to shut down when the engine stops (at logout) before it
-    /// is turned off, in seconds.
+    /// How long a guest may take to shut down when the engine stops (at logout) or a client
+    /// waits for it, before it is turned off, in seconds. Windows often takes a minute, and
+    /// longer while it installs updates.
     pub shutdown_timeout_s: u64,
     /// With `--idle-exit`, how long the engine waits with no client and no running machine
     /// before it exits, in seconds.
@@ -21,7 +22,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { machines_dir: None, qemu: None, shutdown_timeout_s: 60, idle_exit_s: 30 }
+        Self { machines_dir: None, qemu: None, shutdown_timeout_s: 180, idle_exit_s: 30 }
     }
 }
 

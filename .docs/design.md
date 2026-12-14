@@ -54,6 +54,12 @@ swtpm (the TPM) and passt (user networking) are started by VirtualCUBE as *sidec
 
 *Set aside:* QEMU's own `-netdev passt` (QEMU 10.1). QEMU then starts passt itself, and restarts it when the connection drops, including while QEMU shuts down; QEMU 11.1 crashes doing so, and the desktop's crash reporter shows a QEMU crash after every normal shutdown. It also needs QEMU's sandbox to allow spawning processes, which the sidecar does not.
 
+## QEMU is confined, and 3D machines are not left to exit
+
+QEMU runs with `-sandbox`: it cannot spawn processes or change privileges. A machine with Venus is the exception: virglrenderer runs Vulkan in a render server it forks (the child calls setpgid, then execs), so those machines get `spawn=allow,elevateprivileges=allow`. QEMU runs as the user, so there is no privilege to lose; `elevateprivileges=children` stops the server as well.
+
+A machine with 3D graphics renders with OpenGL, and QEMU 11.1's display cleanup crashes on exit with virglrenderer and Mesa 26 (in `eglTerminate`, or an epoxy assertion with no current context), which the desktop reports as a QEMU crash at every shutdown. Those machines run with `-no-shutdown`: when the guest powers off, QEMU pauses it, which drains and flushes every disk, and VirtualCUBE then kills QEMU; turning one off is `stop` (the same flush) and a kill instead of `quit`. A kill after the flush loses nothing: qcow2 metadata is written by the flush.
+
 ## The CUBE device is served over vfio-user
 
 The guest agent needs shared memory that VirtualCUBE maps too, so frames and messages cross without copies, and a PCI device a Windows driver can bind to. vfio-user (QEMU 10.1) lets another process implement a PCI device: QEMU forwards register accesses and interrupt setup over a socket, and maps regions the server passes a file descriptor for (BAR 2, a memfd) straight into the guest. Register accesses are slow (a socket round trip each), so the protocol uses them only for bring-up, the doorbell and INTx; everything else is in shared memory.
