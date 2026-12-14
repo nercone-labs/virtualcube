@@ -1,15 +1,19 @@
 #!/bin/sh
 # Adds the window (bin/virtualcube) to the Linux archives of release TAG, from the
-# gui-ARCH artifacts in ARTIFACTS, and attaches them again in place of the originals.
+# gui-ARCH artifacts in ARTIFACTS, and attaches them again in place of the originals,
+# with SHA256SUMS brought up to date. GH_REPO names the repository (the work happens
+# outside the checkout, where gh cannot tell).
 #   add-gui-to-archives.sh TAG ARTIFACTS
 set -eu
 tag=$1
 artifacts=$(cd "$2" && pwd)
+: "${GH_REPO:=$(gh repo view --json nameWithOwner -q .nameWithOwner)}"
+export GH_REPO
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cd "$work"
-gh release download "$tag" --pattern '*-linux.tar.*' --dir orig
-for archive in orig/*; do
+gh release download "$tag" --pattern '*-linux.tar.*' --pattern SHA256SUMS --dir orig
+for archive in orig/*-linux.tar.*; do
     name=$(basename "$archive")
     case $name in
         *x86_64*) arch=x86_64 ;;
@@ -26,10 +30,22 @@ for archive in orig/*; do
     install -m755 "$gui" "$root/bin/virtualcube"
     # The shared workflow's archives lose the executable bit; put it back for everything.
     chmod 755 "$root"/bin/* "$root"/libexec/* 2>/dev/null || true
+    # The entries keep the original order: the folder first.
+    entries=$(tar -tf "$archive" | head -n 1 | cut -d/ -f1)
     case $name in
-        *.tar.gz) tar -C unpacked -czf "$name" . ;;
-        *.tar.xz) tar -C unpacked -cJf "$name" . ;;
+        *.tar.gz) tar -C unpacked --owner=0 --group=0 -czf "$name" "$entries" ;;
+        *.tar.xz) tar -C unpacked --owner=0 --group=0 -cJf "$name" "$entries" ;;
     esac
-    gh release upload "$tag" "$name" --clobber
     echo "added the window to $name"
 done
+# The checksums of the archives made again, the others as they were.
+if [ -f orig/SHA256SUMS ]; then
+    cp orig/SHA256SUMS SHA256SUMS
+    for archive in *-linux.tar.*; do
+        grep -v "  $archive\$" SHA256SUMS > sums.tmp || true
+        sha256sum "$archive" >> sums.tmp
+        mv sums.tmp SHA256SUMS
+    done
+    sort -k2 SHA256SUMS -o SHA256SUMS
+fi
+gh release upload "$tag" ./*-linux.tar.* $( [ -f SHA256SUMS ] && echo SHA256SUMS ) --clobber

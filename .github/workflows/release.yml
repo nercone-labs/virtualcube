@@ -127,6 +127,7 @@ jobs:
       - name: Repack
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.plan.outputs.tag }}
         run: .github/scripts/add-gui-to-archives.sh "$TAG" artifacts
 
