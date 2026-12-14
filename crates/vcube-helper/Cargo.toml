@@ -10,5 +10,5 @@ publish.workspace = true
 description = "The privileged helper of VirtualCUBE (VFIO binding, huge pages, tap devices), run through pkexec"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-vcube-core.workspace = true
+vcube-api.workspace = true
 libc.workspace = true

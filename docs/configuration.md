@@ -1,6 +1,8 @@
 # Machine configuration (`vm.toml`)
 
-Each machine's settings are kept in `~/.local/share/virtualcube/machines/<id>/vm.toml`. VirtualCUBE writes it whenever a setting changes, keeping the previous version as `vm.toml.bak`. You can edit it by hand while the machine is stopped.
+Each machine's settings are kept in `~/.local/share/virtualcube/machines/<id>/vm.toml`. VirtualCUBE writes it whenever a setting changes, keeping the previous version as `vm.toml.bak`. Edit it with `vcube edit VM` (which checks it before saving), change one key with `vcube config VM KEY VALUE`, or edit the file by hand while the machine is stopped.
+
+A setting the host cannot give (3D without virglrenderer, a TPM without swtpm…) is kept as it is: the machine starts without that part until the host has it ([guide.md](guide.md#when-the-host-lacks-something)).
 
 The file is strict: an unknown key or an invalid value is an error, not ignored. A machine whose `vm.toml` cannot be read is left out of the library, and the log says why. Keys left out take the defaults below.
 
@@ -37,6 +39,8 @@ mode = "virtio3d"
 | `name` | (required) | Shown in the library |
 | `os` | `"linux"` | `"linux"`, `"windows"` or `"other"`. Windows gets Hyper-V enlightenments and a local-time clock |
 | `cdroms` | `[]` | ISO images (or host drives such as `/dev/sr0`), attached as CD-ROMs in this order |
+| `description` | `""` | A note, shown in the library |
+| `autostart` | `false` | Start the machine when the engine starts: at login, with the engine's user service |
 
 Paths of disks, CD-ROMs and option ROMs are relative to the machine's directory unless absolute, and must be valid UTF-8. With a TPM, the machine's directory may not contain a comma (swtpm cannot read one).
 
@@ -162,3 +166,21 @@ The CUBE device and the guest agent.
 |---|---|---|
 | `passthrough` | `false` | Pass the VR headsets, controllers and tracking receivers plugged into the host through at every start |
 | `show_in_headset` | `false` | Show the screen in the host's headset (OpenXR) when the machine starts |
+
+## `[advanced]`
+
+| Key | Default | |
+|---|---|---|
+| `qemu` | (none) | The QEMU binary to run this machine with, whatever it has. Unset picks, for each start, the QEMU on the host that gives the machine the most |
+| `extra_args` | `[]` | Arguments added at the end of QEMU's command line, such as `["-device", "pvpanic"]` |
+
+## The engine: `engine.toml`
+
+The engine reads `~/.config/virtualcube/engine.toml` when it starts. Every key is optional.
+
+| Key | Default | |
+|---|---|---|
+| `machines_dir` | `~/.local/share/virtualcube/machines` | Where machines are kept |
+| `qemu` | (none) | The QEMU machines run with unless one needs what only another QEMU has |
+| `shutdown_timeout_s` | `60` | How long a guest may take to shut down when the engine stops (at logout), or for `vcube stop --wait`, before it is turned off |
+| `idle_exit_s` | `30` | When the engine was started by a client: how long it waits with no client and no running machine before it exits |

@@ -1,0 +1,21 @@
+# VirtualCUBE's engine for the whole session: machines keep running when the window closes,
+# and those marked to start with the engine start at login.
+#   systemctl --user enable --now vcubed.socket vcubed.service
+[Unit]
+Description=VirtualCUBE engine
+Documentation=https://github.com/nercone-labs/virtualcube
+Requires=vcubed.socket
+After=vcubed.socket
+
+[Service]
+Type=simple
+ExecStart=/usr/libexec/virtualcube/vcubed
+Restart=on-failure
+RestartSec=2
+# The engine shuts its machines down itself (they may take a minute): only it is told to
+# stop, and whatever is left is ended after the timeout.
+KillMode=mixed
+TimeoutStopSec=120
+
+[Install]
+WantedBy=default.target

@@ -2,8 +2,9 @@ name: Test
 
 # The Rust workspace through nercone-dev/workflows (formatting, Clippy, tests, MSRV,
 # cargo-deny, OSV, CodeQL), on Linux, where VirtualCUBE runs, and on Windows, where the
-# guest agent runs; and the Windows driver and installer, which the shared workflows do not
-# build. Runs on pushes to main and on pull requests, and is called from release.yml.
+# guest agent runs; the window (Qt and Kirigami), in a Fedora container, which has KF6; and
+# the Windows driver and installer, which the shared workflows do not build. Runs on pushes
+# to main and on pull requests, and is called from release.yml.
 
 on:
   push:
@@ -30,14 +31,11 @@ jobs:
       security-events: write
     uses: nercone-dev/workflows/.github/workflows/test.yml@main
     with:
-      # Linux builds the whole workspace (the app, the VMM, the helper, the agent); on
-      # Windows the Linux-only crates compile to stubs and the agent is checked for real.
+      # Linux builds the whole workspace (the engine, the command line, the helper, the
+      # agent); on Windows the Linux-only crates compile to stubs and the agent is checked
+      # for real.
       platforms: linux-x86_64 windows-x86_64
       experimental-platforms: linux-aarch64
-      # GPUI loads these at run time; their headers are needed to build.
-      apt-packages: >-
-        pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev
-        libfontconfig-dev libfreetype-dev libxcb1-dev libx11-xcb-dev
       test-rust: true
       test-rust-docs: true
       test-rust-deny: true
@@ -48,6 +46,24 @@ jobs:
       codeql-paths-ignore: |
         **/tests
         .github/scripts/guest-test
+
+  # The window: Qt 6 and Kirigami (KF6), with its translations and QML compiled ahead of
+  # time, which also checks the QML.
+  gui:
+    name: Window (Qt and Kirigami)
+    runs-on: ubuntu-latest
+    container: fedora:latest
+    steps:
+      - name: Install Qt and Kirigami
+        run: >-
+          dnf install -y --setopt=install_weak_deps=False git cmake ninja-build gcc-c++
+          qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qttools-devel qt6-linguist
+          kf6-kirigami-devel kf6-kirigami-addons
+      - uses: actions/checkout@v7
+      - name: Build
+        run: |
+          cmake -S gui -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build
 
   # The cubepci driver (KMDF) and the guest tools MSI. Test-signed: a release build is
   # signed with the attestation certificate outside CI (docs/guest-tools.md).

@@ -2,9 +2,10 @@ name: Release
 
 # Runs for a vX.Y.Z tag that is pushed or a release that is published: the tests of
 # test.yml, then nercone-dev/workflows' release, which writes the version into Cargo.toml,
-# builds VirtualCUBE for Linux and attaches its archives to the GitHub release; then the
-# guest tools (the Windows MSI and the guest tools CD), which the shared workflow does not
-# build, are attached to the same release.
+# builds the engine, the command line and the helper for Linux and attaches their archives
+# to the GitHub release; then the window (Qt and Kirigami, built in Fedora, which has KF6)
+# is added to those archives, and the guest tools (the Windows MSI and the guest tools CD),
+# which the shared workflow does not build, are attached to the same release.
 
 on:
   push:
@@ -51,28 +52,83 @@ jobs:
     uses: nercone-dev/workflows/.github/workflows/release.yml@main
     with:
       platforms: linux-x86_64 linux-aarch64
-      apt-packages: >-
-        pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev
-        libfontconfig-dev libfreetype-dev libxcb1-dev libx11-xcb-dev
       version: true
       version-files: Cargo.toml
       build-rust: true
-      rust-build-args: -p virtualcube -p vcube-helper -p cube-agent
+      rust-build-args: -p vcubed -p vcube-cli -p vcube-helper -p cube-agent
       rust-artifacts: >-
-        target/release/virtualcube
+        target/release/vcubed
+        target/release/vcube
         target/release/vcube-helper
         target/release/cube-agent
       package: true
       package-layout: |
-        bin/ rust/virtualcube
+        bin/ rust/vcube
+        libexec/ rust/vcubed
         libexec/ rust/vcube-helper
         share/ repo/packaging/linux/dev.nercone.VirtualCUBE.desktop
         share/ repo/packaging/linux/dev.nercone.VirtualCUBE.svg
         share/ repo/packaging/linux/dev.nercone.virtualcube.policy
+        share/ repo/packaging/linux/vcubed.service
+        share/ repo/packaging/linux/vcubed.socket
         install.sh repo/packaging/linux/install.sh
         README.md repo/README.md
         LICENSE.md repo/LICENSE
       package-formats: tar.gz tar.xz
+
+  # The window, built in Fedora (which has Qt 6 and KF6 Kirigami) for each architecture, then
+  # added to the archives the shared workflow attached, as bin/virtualcube.
+  gui:
+    name: Window (${{ matrix.arch }})
+    needs: [plan, release]
+    runs-on: ${{ matrix.runner }}
+    container: fedora:latest
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Install Qt and Kirigami
+        run: >-
+          dnf install -y --setopt=install_weak_deps=False git cmake ninja-build gcc-c++
+          qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qttools-devel qt6-linguist
+          kf6-kirigami-devel
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.tag }}
+      - name: Build
+        run: |
+          cmake -S gui -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build
+          mkdir -p out && cp build/virtualcube out/ && strip out/virtualcube
+      - uses: actions/upload-artifact@v7
+        with:
+          name: gui-${{ matrix.arch }}
+          path: out/
+          if-no-files-found: error
+
+  gui-package:
+    name: Add the window to the archives
+    needs: [plan, gui]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.tag }}
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: gui-*
+          path: artifacts
+      - name: Repack
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: .github/scripts/add-gui-to-archives.sh "$TAG" artifacts
 
   # The guest agent for Linux guests: static (musl), so one binary runs on every
   # distribution, old or new.

@@ -1,0 +1,12 @@
+# Starts the engine when a client (vcube, the window) connects.
+[Unit]
+Description=VirtualCUBE engine socket
+Documentation=https://github.com/nercone-labs/virtualcube
+
+[Socket]
+ListenStream=%t/virtualcube/engine.sock
+SocketMode=0600
+DirectoryMode=0700
+
+[Install]
+WantedBy=sockets.target

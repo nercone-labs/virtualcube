@@ -1,0 +1,28 @@
+[package]
+name = "vcubed"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "VirtualCUBE's engine: runs the user's virtual machines and serves the API the command line and the window use"
+
+[[bin]]
+name = "vcubed"
+path = "src/main.rs"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+vcube-api.workspace = true
+vcube-engine.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true
+env_logger.workspace = true
+libc.workspace = true
+parking_lot.workspace = true
+crossbeam-channel.workspace = true
+uuid.workspace = true
+lexopt.workspace = true
+base64.workspace = true

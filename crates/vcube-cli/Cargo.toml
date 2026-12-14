@@ -1,0 +1,24 @@
+[package]
+name = "vcube-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "vcube: VirtualCUBE on the command line"
+
+[[bin]]
+name = "vcube"
+path = "src/main.rs"
+
+[target.'cfg(unix)'.dependencies]
+vcube-api.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+clap.workspace = true
+clap_complete.workspace = true
+uuid.workspace = true
+base64.workspace = true
+libc.workspace = true

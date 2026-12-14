@@ -2,6 +2,34 @@
 
 Why VirtualCUBE is built the way it is, and what was considered and set aside. For contributors; users want [the docs](../docs/).
 
+## The engine runs apart from its clients
+
+VirtualCUBE is an engine (`vcubed`, Rust), a command line (`vcube`, Rust) and a window (`virtualcube`, C++ with Qt Quick and Kirigami). Machines live in the engine; the two clients talk to it over a Unix socket, in JSON lines (`docs/api.md`). Closing the window leaves machines running, two windows and a terminal see the same machines, and a crash of the window costs nothing.
+
+The engine is a user process, started by the first client that finds no socket (and exiting when idle), or by the user service (`vcubed.socket`, for the whole session and machines that start at login). One engine runs per user and socket: it holds `engine.sock.lock`. Its children (QEMU and its sidecars) are tied to it with `PR_SET_PDEATHSIG`, because the CUBE device lives in the engine: a QEMU left behind could not be reached.
+
+The API's types and a blocking client are in `vcube-api`, which knows nothing of QEMU, so the command line stays small. The machine configuration is in it too: a client edits a machine by changing the configuration it got and sending it back, and the engine validates it.
+
+*Set aside:* libvirt. It runs QEMU well, but VirtualCUBE's own parts (the CUBE device over vfio-user, passt and swtpm as sidecars, fitting to the host, the display in shared memory) would each have been a fight with its domain model; and a system daemon is more than a desktop user needs. D-Bus was set aside too: a socket of JSON lines is as easy from a shell script as from C++, and needs no bus.
+
+## The screen crosses in shared memory
+
+The engine reads QEMU's display (or the guest agent's capture) into a framebuffer that is a file in the machine's runtime directory, mapped by the engine and by each client. The socket carries only "the picture changed, these rectangles": a client asks with `display.wait` and gets an answer when there is something newer, so a slow client is never flooded, and an idle screen costs nothing. A new file is made when the size changes, so a client's mapping never shrinks under it.
+
+The window copies the picture into a texture once per frame it draws. *Next step:* uploading only the damaged rectangles through Qt's RHI.
+
+## Every setting can be chosen; the host is fixed, not the setting
+
+A setting the host cannot give is never greyed out. The machine starts without that part (below), says so, and the host is offered a fix: `deps` knows, for each part, the packages of each distribution family (Fedora, Debian, Arch, SUSE), and installs them through PackageKit, or the distribution's package manager through pkexec. Group memberships (kvm, render) are fixed with `usermod` through pkexec. All fixes asked at once are one installation, so the user is asked once.
+
+## Each machine runs on the QEMU that suits it
+
+Hosts often have more than one QEMU: the distribution's (modular, with parts installable one by one) and Homebrew's or a hand-built one earlier on `PATH`. The engine probes every one it finds (each once, cached per build and module directory) and starts each machine with the one that gives it the most of what it asks for: 3D first, then the CUBE device, user networking, sound, QEMU's window; newer on a tie. A machine can name its QEMU, and `engine.toml` can prefer one.
+
+## Without KVM, machines are emulated
+
+When `/dev/kvm` cannot be opened, machines run with TCG instead of not at all, with the `max` CPU model and without KVM's tuning (Hyper-V enlightenments, the invariant TSC, host cache information), and say they are slow.
+
 ## QEMU runs the guest
 
 A desktop guest needs q35 with PCIe, VFIO with its quirks for every GPU vendor, virtio-gpu with virglrenderer and Venus, NVMe, xHCI with USB passthrough, Intel HD Audio, a TPM, and UEFI with Secure Boot. QEMU has spent fifteen years getting these right. VirtualCUBE chooses and tunes QEMU's devices, and adds what QEMU does not have.
@@ -10,9 +38,9 @@ A desktop guest needs q35 with PCIe, VFIO with its quirks for every GPU vendor, 
 
 ## A machine starts with what the host has
 
-Distributions build QEMU with different optional parts, and a machine's directory can be copied to another host. `vcube_core::adapt` fits the configuration to the host just before the command line is built: it turns off what the host lacks and the guest can do without, and returns one sentence per change for the window to show. The saved configuration is not changed, so the machine gets the part back on a host that has it. Only what no guest can do without (KVM, QEMU, UEFI firmware on AArch64) stops a start, with what to install.
+Distributions build QEMU with different optional parts, and a machine's directory can be copied to another host. `vcube_engine::adapt` fits the configuration to the host just before the command line is built: it turns off what the host lacks and the guest can do without, and returns one sentence per change for the clients to show, with the fix that would give the part back. The saved configuration is not changed, so the machine gets the part back on a host that has it. Only what no guest can do without (QEMU, UEFI firmware on AArch64) stops a start, with what to install.
 
-What QEMU was built with is found by running it (`-device help`, `-netdev help`, the QMP schema…) and cached per QEMU binary and module directory, so the window opens at once.
+What QEMU was built with is found by running it (`-device help`, `-netdev help`, the QMP schema…) and cached per QEMU binary and module directory, so the engine starts at once.
 
 *Set aside:* refusing to start, which made every missing optional part a dead end; and rewriting the saved configuration, which would lose settings when a machine moves between hosts.
 
@@ -47,9 +75,9 @@ A 4K frame is 33 MB, so frames go in slots in BAR 2 and the ring only says "fram
 
 ## The display comes over RFB on a local socket
 
-QEMU's display (rendered off screen with `egl-headless` when the GPU renders) is read from its VNC server on a Unix socket, as raw 32-bit BGRX, which is what GPUI draws: one copy into the framebuffer, one upload to the GPU. Compression would cost more than it saves on a local socket.
+QEMU's display (rendered off screen with `egl-headless` when the GPU renders) is read from its VNC server on a Unix socket, as raw 32-bit BGRX, straight into the shared framebuffer. Compression would cost more than it saves on a local socket.
 
-*Set aside:* QEMU's D-Bus display with shared DMA-BUFs. It is zero-copy, but GPUI cannot import a DMA-BUF as a texture yet; when it can, this is the next step. Until then, *QEMU window* gives zero-copy 3D in QEMU's own window.
+*Set aside:* QEMU's D-Bus display with shared DMA-BUFs. It is zero-copy within one machine, but the picture must then cross to every client as DMA-BUFs too; until the window imports them, *QEMU window* gives zero-copy 3D in QEMU's own window.
 
 ## The root helper does three things
 
@@ -61,20 +89,16 @@ Each machine is a directory with a `vm.toml`, read with `deny_unknown_fields`: a
 
 ## The window is a library of machines
 
-Machines are what the user works with, so the window is organised around them: a library of cards (with live previews of running machines), and a page per machine with its screen, an overview and its settings. A command palette and shortcuts reach every action.
+Machines are what the user works with, so the window is organised around them: a library (with live pictures of running machines) and, beside it, a page per machine with its screen, an overview, its settings, its snapshots and its log. It is a Kirigami application: it follows the desktop's style, colours, icons and language, and its columns fold into one on a narrow window.
 
-All state lives in one `Workspace` entity, whose views are methods in separate files, so no state is synchronised between entities. A running machine's screen is its own entity, because it redraws at the guest's frame rate and nothing else should.
+The window keeps no state of its own: `MachineModel` mirrors the engine's library from its events, and each page asks the engine when it opens. A machine's screen is a `DisplayItem`, a Qt Quick item with its own connection to the engine, so a busy screen never delays anything else. While it has the keyboard, it takes even the window's shortcuts; only Ctrl+Alt+G, the host key, is the window's.
 
-Nothing polls. The display reader, the guest agent's messages and QEMU's events bump a change signal (`vcube_vmm::Signal`) that the interface awaits. A one-second tick refreshes only what changes by itself: usage figures, previews, the clipboard. Hardware scans, disk creation and deletion run off the interface's thread.
-
-Global shortcuts are bound in the context `Workspace && !Screen`. While a guest's screen has the keyboard, every key goes to the guest; only chords no guest needs, like Ctrl+Alt+G (the "host key"), are VirtualCUBE's.
-
-*Set aside:* Zed's layout of tabs and docks, which VirtualCUBE had first. Machines are not documents: tabs of screens and settings left the user managing tabs instead of machines.
+*Set aside:* GPUI, which the window was first written in. It draws fast, but it is young and has no platform integration (file dialogs, desktop styles, accessibility, input methods) a desktop application needs.
 
 ## VR
 
 A guest's own VR runtime needs the headset as hardware: its USB devices, and the GPU its displays are connected to. VirtualCUBE finds both (USB IDs for the devices; for the displays, the EDID manufacturer codes the kernel uses to mark displays `non-desktop`, and the connector's PCI device for the GPU) and offers to pass them through.
 
-Showing a guest's screen in a headset on the host goes through OpenXR, as a quad composition layer: the runtime's compositor draws and reprojects it at the headset's rate, and VirtualCUBE copies the guest's frame into the layer's swapchain only when it changes. The OpenXR loader and Vulkan are opened at run time, so VirtualCUBE starts without them.
+Showing a guest's screen in a headset on the host goes through OpenXR, as a quad composition layer: the runtime's compositor draws and reprojects it at the headset's rate, and VirtualCUBE copies the guest's frame into the layer's swapchain only when it changes. The OpenXR loader and Vulkan are opened at run time, so the engine starts without them.
 
 *Set aside:* rendering the panel into a projection layer ourselves (a 3D renderer for a flat panel, and judder whenever the guest is slower than the headset); and forwarding a guest's OpenXR calls to the host's runtime (API remoting like Venus, for OpenXR: a large project of its own).

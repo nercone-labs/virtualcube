@@ -24,8 +24,8 @@ mod linux {
     use std::path::{Path, PathBuf};
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
-    use vcube_core::config::valid_ifname;
-    use vcube_core::host::pci::PciAddress;
+    use vcube_api::config::PciAddress;
+    use vcube_api::config::valid_ifname;
 
     type Result<T = ()> = std::result::Result<T, String>;
 

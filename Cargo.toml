@@ -2,11 +2,12 @@
 resolver = "3"
 members = [
     "crates/cube-protocol",
-    "crates/vcube-core",
-    "crates/vcube-vmm",
-    "crates/vcube-helper",
-    "crates/virtualcube",
     "crates/cube-agent",
+    "crates/vcube-api",
+    "crates/vcube-engine",
+    "crates/vcubed",
+    "crates/vcube-cli",
+    "crates/vcube-helper",
     "crates/vcube-xr",
 ]
 
@@ -21,8 +22,8 @@ publish = false
 
 [workspace.dependencies]
 cube-protocol = { path = "crates/cube-protocol" }
-vcube-core = { path = "crates/vcube-core" }
-vcube-vmm = { path = "crates/vcube-vmm" }
+vcube-api = { path = "crates/vcube-api" }
+vcube-engine = { path = "crates/vcube-engine" }
 vcube-xr = { path = "crates/vcube-xr" }
 thiserror = "2"
 log = "0.4"
@@ -36,10 +37,10 @@ crossbeam-channel = "0.5"
 parking_lot = "0.13"
 uuid = { version = "1", features = ["v4", "serde"] }
 dirs = "7"
-gpui = "0.3"
-gpui_platform = { version = "0.3", features = ["wayland", "x11"] }
-image = { version = "0.25", default-features = false }
-smallvec = "1"
+clap = { version = "4", features = ["derive", "wrap_help"] }
+clap_complete = "4"
+png = "0.18"
+base64 = "0.22"
 windows = "0.101"
 # OpenXR and Vulkan, both loaded at run time, so VirtualCUBE starts on hosts without them.
 openxr = { version = "0.23", default-features = false, features = ["loaded"] }
