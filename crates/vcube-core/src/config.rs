@@ -37,6 +37,8 @@ pub struct VmConfig {
     pub camera: CameraConfig,
     #[serde(default)]
     pub cube: CubeConfig,
+    #[serde(default)]
+    pub vr: VrConfig,
 }
 
 /// The guest's operating system, which picks defaults (Hyper-V enlightenments, the disk bus
@@ -370,6 +372,19 @@ impl Default for CubeConfig {
     }
 }
 
+/// VR: headsets for the guest's own VR runtime, and the guest's screen in a headset on
+/// the host.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct VrConfig {
+    /// Pass every VR headset, controller and tracking receiver plugged into the host through
+    /// to the guest when it starts (see `host::vr`). The headset's display needs its GPU
+    /// passed through as well.
+    pub passthrough: bool,
+    /// Show the guest's screen in the host's headset through OpenXR when it starts.
+    pub show_in_headset: bool,
+}
+
 impl VmConfig {
     /// A new machine with the defaults for `os`.
     pub fn new(name: impl Into<String>, os: GuestOs) -> Self {
@@ -390,6 +405,7 @@ impl VmConfig {
             audio: AudioConfig::default(),
             camera: CameraConfig::default(),
             cube: CubeConfig::default(),
+            vr: VrConfig::default(),
         };
         if os == GuestOs::Windows {
             // Windows 11 needs Secure Boot and a TPM; its installer has NVMe and e1000e

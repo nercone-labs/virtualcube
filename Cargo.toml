@@ -7,6 +7,7 @@ members = [
     "crates/vcube-helper",
     "crates/virtualcube",
     "crates/cube-agent",
+    "crates/vcube-xr",
 ]
 
 [workspace.package]
@@ -22,6 +23,7 @@ publish = false
 cube-protocol = { path = "crates/cube-protocol" }
 vcube-core = { path = "crates/vcube-core" }
 vcube-vmm = { path = "crates/vcube-vmm" }
+vcube-xr = { path = "crates/vcube-xr" }
 thiserror = "2"
 log = "0.4"
 env_logger = "0.11"
@@ -39,6 +41,9 @@ gpui_platform = { version = "0.3", features = ["wayland", "x11"] }
 image = { version = "0.25", default-features = false }
 smallvec = "1"
 windows = "0.101"
+# OpenXR and Vulkan, both loaded at run time, so VirtualCUBE starts on hosts without them.
+openxr = { version = "0.23", default-features = false, features = ["loaded"] }
+ash = { version = "0.38", default-features = false, features = ["loaded", "std"] }
 
 [profile.release]
 opt-level = 3

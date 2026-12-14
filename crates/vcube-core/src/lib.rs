@@ -1,6 +1,7 @@
 //! The parts of VirtualCUBE that do not run anything: VM configurations and their store, the
 //! host's hardware, and the QEMU command line of a VM.
 
+pub mod adapt;
 pub mod config;
 pub mod host;
 pub mod qemu;

@@ -2,7 +2,7 @@
 //!
 //! Adapted from GPUI's `examples/input.rs` (Apache-2.0, Zed Industries).
 
-use crate::theme;
+use crate::ui::theme;
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, ElementId, ElementInputHandler, Entity, EntityInputHandler, FocusHandle, Focusable, GlobalElementId,
     KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ShapedLine, SharedString, Style, TextRun,
@@ -42,6 +42,8 @@ pub struct TextInput {
     last_layout: Option<ShapedLine>,
     last_bounds: Option<Bounds<Pixels>>,
     is_selecting: bool,
+    /// Drawn without a box, for a field that sits in one already (the command palette's).
+    borderless: bool,
 }
 
 impl TextInput {
@@ -58,7 +60,13 @@ impl TextInput {
             last_layout: None,
             last_bounds: None,
             is_selecting: false,
+            borderless: false,
         }
+    }
+
+    pub fn borderless(mut self) -> Self {
+        self.borderless = true;
+        self
     }
 
     pub fn text(&self) -> String {
@@ -374,7 +382,7 @@ impl gpui::Element for TextElement {
         let selected_range = input.selected_range.clone();
         let cursor = input.cursor_offset();
         let style = window.text_style();
-        let (text, color) = if content.is_empty() { (input.placeholder.clone(), theme::text_muted()) } else { (content, style.color) };
+        let (text, color) = if content.is_empty() { (input.placeholder.clone(), theme::text_placeholder()) } else { (content, style.color) };
         let run = TextRun { len: text.len(), font: style.font(), color, background_color: None, underline: None, strikethrough: None };
         let runs = if let Some(marked) = input.marked_range.as_ref() {
             vec![
@@ -466,13 +474,16 @@ impl Render for TextInput {
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .w_full()
-            .px_2()
-            .py_1()
-            .rounded_md()
-            .border_1()
-            .border_color(if focused { theme::accent() } else { theme::border() })
-            .bg(theme::field())
+            .text_size(theme::ui_text())
             .text_color(theme::text())
+            .when(!self.borderless, |d| {
+                d.px_2()
+                    .py_1()
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(if focused { theme::border_focused() } else { theme::border_variant() })
+                    .bg(theme::element())
+            })
             .child(TextElement { input: cx.entity() })
     }
 }

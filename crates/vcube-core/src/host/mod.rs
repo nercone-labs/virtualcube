@@ -6,6 +6,7 @@ pub mod firmware;
 pub mod media;
 pub mod pci;
 pub mod usb;
+pub mod vr;
 
 use std::path::{Path, PathBuf};
 
@@ -23,15 +24,76 @@ pub fn accessible(path: &Path) -> bool {
     std::fs::OpenOptions::new().read(true).write(true).open(path).is_ok()
 }
 
+/// The host's processor architecture, which is the guest's: KVM runs guests of its own
+/// architecture only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Arch {
+    X86_64,
+    Aarch64,
+}
+
+impl Arch {
+    /// The architecture this program was built for, which is the host's.
+    pub const fn host() -> Self {
+        if cfg!(target_arch = "aarch64") { Self::Aarch64 } else { Self::X86_64 }
+    }
+
+    /// The name QEMU and firmware descriptors use.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::X86_64 => "x86_64",
+            Self::Aarch64 => "aarch64",
+        }
+    }
+
+    /// The QEMU system emulator for this architecture.
+    pub fn qemu_binary(self) -> String {
+        format!("qemu-system-{}", self.name())
+    }
+}
+
+/// QEMU's version, `major.minor.micro`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct QemuVersion {
+    pub major: u32,
+    pub minor: u32,
+    pub micro: u32,
+}
+
+impl QemuVersion {
+    /// Parses the start of `10.1.2 (qemu-10.1.2-1.fc45)` or `9.2.0`.
+    pub fn parse(text: &str) -> Option<Self> {
+        let first = text.split_whitespace().next()?;
+        let mut parts = first.split('.').map(|p| p.trim_matches(|c: char| !c.is_ascii_digit()).parse::<u32>());
+        let major = parts.next()?.ok()?;
+        let minor = parts.next().and_then(Result::ok).unwrap_or(0);
+        let micro = parts.next().and_then(Result::ok).unwrap_or(0);
+        Some(Self { major, minor, micro })
+    }
+
+    pub const fn at_least(self, major: u32, minor: u32) -> bool {
+        self.major > major || (self.major == major && self.minor >= minor)
+    }
+}
+
+impl std::fmt::Display for QemuVersion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}.{}.{}", self.major, self.minor, self.micro)
+    }
+}
+
 /// A summary of what the host can do.
 #[derive(Clone, Debug)]
 pub struct HostCapabilities {
+    pub arch: Arch,
     /// `/dev/kvm` can be opened.
     pub kvm: bool,
     /// The IOMMU is on (there are IOMMU groups): PCI passthrough can work.
     pub iommu: bool,
-    /// The QEMU binary, and its version.
+    /// The QEMU binary, and its version as it prints it.
     pub qemu: Option<(PathBuf, String)>,
+    /// That version, parsed.
+    pub qemu_version: Option<QemuVersion>,
     /// What that QEMU was built with.
     pub qemu_features: QemuFeatures,
     /// `swtpm`, for an emulated TPM.
@@ -50,7 +112,8 @@ pub struct HostCapabilities {
 
 impl HostCapabilities {
     pub fn detect() -> Self {
-        let qemu = find_program("qemu-system-x86_64").map(|p| {
+        let arch = Arch::host();
+        let qemu = find_program(&arch.qemu_binary()).map(|p| {
             let version = std::process::Command::new(&p)
                 .arg("--version")
                 .output()
@@ -61,11 +124,14 @@ impl HostCapabilities {
             (p, version)
         });
         let qemu_features = qemu.as_ref().map(|(p, _)| QemuFeatures::probe(p)).unwrap_or_default();
+        let qemu_version = qemu.as_ref().and_then(|(_, v)| QemuVersion::parse(v));
         let hp = |name: &str| read_trim(&Path::new("/sys/kernel/mm/hugepages/hugepages-2048kB").join(name)).and_then(|v| v.parse().ok()).unwrap_or(0);
         Self {
+            arch,
             kvm: accessible(Path::new("/dev/kvm")),
             iommu: std::fs::read_dir("/sys/kernel/iommu_groups").map(|mut d| d.next().is_some()).unwrap_or(false),
             qemu,
+            qemu_version,
             qemu_features,
             swtpm: find_program("swtpm"),
             passt: find_program("passt"),
@@ -83,7 +149,7 @@ impl HostCapabilities {
             out.push("/dev/kvm cannot be opened: enable virtualization in the firmware and add yourself to the kvm group".to_owned());
         }
         if self.qemu.is_none() {
-            out.push("qemu-system-x86_64 was not found".to_owned());
+            out.push(format!("{} was not found: install QEMU", self.arch.qemu_binary()));
         }
         out
     }
@@ -105,6 +171,8 @@ pub struct QemuFeatures {
     pub aio_io_uring: bool,
     /// The `-audiodev` drivers (pipewire, pa, alsa and the rest are optional at build time).
     pub audio_drivers: Vec<String>,
+    /// The `-display` back ends (gtk, egl-headless and the rest are optional at build time).
+    pub displays: Vec<String>,
 }
 
 impl QemuFeatures {
@@ -121,6 +189,7 @@ impl QemuFeatures {
         let netdevs = run(&["-netdev", "help"]);
         let aio = aio_modes(qemu);
         let audio = run(&["-audiodev", "help"]);
+        let displays = run(&["-display", "help"]);
         Self {
             // The help lists -sandbox even without seccomp; parsing it tells (-version exits
             // right after the options before it are parsed).
@@ -131,14 +200,23 @@ impl QemuFeatures {
                 .stderr(std::process::Stdio::null())
                 .status()
                 .is_ok_and(|s| s.success()),
-            virgl: devices.contains("\"virtio-vga-gl\""),
+            // virtio-vga-gl exists only where VGA does (x86); virtio-gpu-gl-pci everywhere.
+            virgl: devices.contains("\"virtio-vga-gl\"") || devices.contains("\"virtio-gpu-gl-pci\""),
             vfio_user: devices.contains("\"vfio-user-pci\""),
             netdev_passt: netdevs.lines().any(|l| l.trim() == "passt"),
             virtio_sound: devices.contains("\"virtio-sound-pci\""),
             aio_io_uring: aio.iter().any(|m| m == "io_uring"),
             // "Available audio drivers:", then one per line.
             audio_drivers: audio.lines().skip(1).map(str::trim).filter(|l| !l.is_empty() && !l.contains(' ')).map(str::to_owned).collect(),
+            // "Available display backend types:", then one per line.
+            displays: displays.lines().skip(1).map(str::trim).filter(|l| !l.is_empty() && !l.contains(' ')).map(str::to_owned).collect(),
         }
+    }
+
+    /// Whether this QEMU has the `-display` back end `name`. An empty list (the probe failed)
+    /// counts as having it, so a probe that breaks does not turn features off.
+    pub fn has_display(&self, name: &str) -> bool {
+        self.displays.is_empty() || self.displays.iter().any(|d| d == name)
     }
 
     /// The `-audiodev` driver for `preferred`: that one when this QEMU has it, else the first
@@ -206,4 +284,19 @@ pub fn find_program(name: &str) -> Option<PathBuf> {
         .chain(["/usr/sbin", "/usr/libexec", "/usr/lib/qemu", "/usr/local/sbin"].map(PathBuf::from))
         .map(|dir| dir.join(name))
         .find(|p| p.is_file())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn qemu_versions() {
+        assert_eq!(QemuVersion::parse("10.1.2 (qemu-10.1.2-1.fc45)"), Some(QemuVersion { major: 10, minor: 1, micro: 2 }));
+        assert_eq!(QemuVersion::parse("9.2"), Some(QemuVersion { major: 9, minor: 2, micro: 0 }));
+        assert_eq!(QemuVersion::parse("v8.2.0-rc1"), Some(QemuVersion { major: 8, minor: 2, micro: 0 }));
+        assert_eq!(QemuVersion::parse(""), None);
+        let v = QemuVersion::parse("10.1.0").unwrap();
+        assert!(v.at_least(10, 1) && v.at_least(9, 9) && !v.at_least(10, 2) && !v.at_least(11, 0));
+    }
 }

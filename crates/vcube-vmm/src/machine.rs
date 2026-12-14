@@ -14,6 +14,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use vcube_core::adapt;
 use vcube_core::config::{DisplayMode, GpuMode};
 use vcube_core::host::{self, firmware};
 use vcube_core::qemu::{self, LaunchInputs, RunPaths};
@@ -32,6 +33,9 @@ pub enum MachineEvent {
     GuestChanged,
     /// The guest's clipboard changed.
     Clipboard(String),
+    /// Something the user should know: a part of the configuration this host cannot give
+    /// the machine, which it started without.
+    Notice(String),
 }
 
 /// What the guest agent told about the guest.
@@ -101,13 +105,42 @@ pub struct Machine {
     pub rfb: Mutex<Option<Arc<RfbClient>>>,
     events: crossbeam_channel::Sender<MachineEvent>,
     stopped: AtomicBool,
+    /// VirtualCUBE asked QEMU to quit: how it exits then is not the user's concern (some
+    /// QEMU builds crash while tearing down).
+    quit_requested: AtomicBool,
     /// The clipboard text last exchanged, so a change is not echoed back.
     clipboard: Mutex<String>,
 }
 
-/// The runtime directory of a machine: `$XDG_RUNTIME_DIR/virtualcube/<id>`.
+/// The longest socket path the runtime directory may hold: a Unix socket's path has at most
+/// 107 bytes, and the longest name in it is `cube.sock`.
+const MAX_SOCKET_DIR: usize = 107 - "/cube.sock".len();
+
+/// The runtime directory of a machine: `$XDG_RUNTIME_DIR/virtualcube/<id>`, or, when that
+/// path is too long for the sockets in it (a long `XDG_RUNTIME_DIR`, or none and a long
+/// `TMPDIR`), `/tmp/vcube-<uid>/<id, shortened>`, a directory only this user can enter.
 pub fn run_dir(id: uuid::Uuid) -> PathBuf {
-    dirs::runtime_dir().unwrap_or_else(std::env::temp_dir).join("virtualcube").join(id.to_string())
+    let preferred = dirs::runtime_dir().unwrap_or_else(std::env::temp_dir).join("virtualcube").join(id.to_string());
+    if preferred.as_os_str().len() <= MAX_SOCKET_DIR {
+        return preferred;
+    }
+    short_run_dir(id).unwrap_or(preferred)
+}
+
+fn short_run_dir(id: uuid::Uuid) -> Option<PathBuf> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    // SAFETY: getuid cannot fail.
+    let uid = unsafe { libc::getuid() };
+    let parent = PathBuf::from(format!("/tmp/vcube-{uid}"));
+    let _ = std::fs::DirBuilder::new().mode(0o700).create(&parent);
+    // /tmp is shared: use the directory only if it is a real directory of this user's that
+    // nobody else can enter, not something another user put there.
+    let meta = std::fs::symlink_metadata(&parent).ok()?;
+    if !meta.is_dir() || meta.uid() != uid || meta.mode() & 0o077 != 0 {
+        log::warn!("{} is not a private directory of this user's; not using it", parent.display());
+        return None;
+    }
+    Some(parent.join(&id.simple().to_string()[..16]))
 }
 
 fn wait_for_socket(path: &Path, child: &mut Child, timeout: Duration) -> Result<(), StartError> {
@@ -156,21 +189,21 @@ fn threads_named(pid: u32, prefix: &str) -> Vec<i32> {
 impl Machine {
     /// Starts a machine. Events arrive on the returned receiver until it stops.
     pub fn start(entry: Entry, install: &Install) -> Result<(Arc<Self>, crossbeam_channel::Receiver<MachineEvent>), StartError> {
-        let c = &entry.config;
         let caps = host::HostCapabilities::detect();
         if let Some(b) = caps.blockers().into_iter().next() {
             return Err(StartError::Host(b));
         }
         let (qemu_bin, _) = caps.qemu.clone().expect("checked");
-        let f = &caps.qemu_features;
-        if c.cube.enabled && !f.vfio_user {
-            return Err(StartError::Host("this QEMU has no vfio-user client (QEMU 10.1 or later): update QEMU, or turn the CUBE device off".into()));
+        let firmwares = firmware::list(&firmware::descriptor_dirs(Some(&qemu_bin)), caps.arch);
+        let render_node = host::media::default_render_node();
+        let usb = if entry.config.vr.passthrough { host::usb::list() } else { Vec::new() };
+        // Start with what this host has; the saved configuration stays as it is.
+        let adapted = adapt::adapt(&entry.config, &adapt::HostView { caps: &caps, firmwares: &firmwares, render_node: render_node.is_some(), usb: &usb });
+        for n in &adapted.notices {
+            log::info!("{}: {n}", entry.config.name);
         }
-        if c.gpu.mode == GpuMode::Virtio3d && !f.virgl {
-            return Err(StartError::Host(
-                "this QEMU has no virtio-gpu with virglrenderer (virtio-vga-gl): install QEMU's OpenGL display support, or choose the Basic GPU".into(),
-            ));
-        }
+        let entry = Entry { config: adapted.config, ..entry };
+        let c = &entry.config;
 
         // PCI devices must be on vfio-pci, with their group node open to this user.
         if !c.passthrough.pci.is_empty() {
@@ -192,17 +225,18 @@ impl Machine {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(&run.dir, std::fs::Permissions::from_mode(0o700));
 
-        let firmwares = firmware::list(&firmware::descriptor_dirs(Some(&qemu_bin)));
         let fw = firmware::choose(&firmwares, c.firmware.secure_boot);
         let launch = qemu::build(&LaunchInputs {
             config: c,
+            arch: caps.arch,
             vm_dir: &entry.dir,
             run: &run,
             firmware: fw,
-            render_node: host::media::default_render_node(),
+            render_node,
             tools_iso: install.tools_iso.clone(),
             passt: caps.passt.is_some() && caps.qemu_features.netdev_passt,
             sandbox: caps.qemu_features.sandbox,
+            virtio_sound: caps.qemu_features.virtio_sound,
             direct_aio: caps.qemu_features.direct_aio(),
             audio_driver: caps.qemu_features.audio_driver(c.audio.backend),
         })?;
@@ -291,6 +325,7 @@ impl Machine {
             rfb: Mutex::new(None),
             events,
             stopped: AtomicBool::new(false),
+            quit_requested: AtomicBool::new(false),
             clipboard: Mutex::new(String::new()),
             entry,
         });
@@ -306,6 +341,9 @@ impl Machine {
         }
 
         Self::spawn_watchers(&machine, qmp_events, cube_events, passthrough_display);
+        for n in adapted.notices {
+            let _ = machine.events.send(MachineEvent::Notice(n));
+        }
         let _ = machine.events.send(MachineEvent::Running);
         Ok((machine, events_rx))
     }
@@ -330,12 +368,17 @@ impl Machine {
                 drop(guard);
                 std::thread::sleep(Duration::from_millis(200));
             };
-            m.cleanup();
-            let error = (!status.success()).then(|| {
+            let mut error = (!status.success()).then(|| {
                 let log = std::fs::read_to_string(&m.run.log).unwrap_or_default();
                 let tail: Vec<&str> = log.lines().rev().take(5).collect();
                 format!("QEMU exited with {status}: {}", tail.into_iter().rev().collect::<Vec<_>>().join("\n"))
             });
+            if m.quit_requested.load(Ordering::SeqCst)
+                && let Some(e) = error.take()
+            {
+                log::warn!("{}: after being turned off, {e}", m.entry.config.name);
+            }
+            m.cleanup();
             let _ = m.events.send(MachineEvent::Stopped { error });
         });
 
@@ -581,6 +624,7 @@ impl Machine {
 
     /// Turns the machine off at once.
     pub fn force_off(&self) {
+        self.quit_requested.store(true, Ordering::SeqCst);
         if self.qmp.execute("quit", serde_json::Value::Null).is_err()
             && let Some(child) = self.qemu.lock().as_mut()
         {
@@ -696,11 +740,44 @@ fn tied(cmd: &mut Command) -> &mut Command {
 /// metadata, which grows without the cost of allocating metadata at write time.
 pub fn create_disk(path: &Path, size_gib: u64, format: vcube_core::config::DiskFormat) -> std::io::Result<()> {
     let program = host::find_program("qemu-img").ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "qemu-img is not installed"))?;
-    let mut cmd = Command::new(program);
-    cmd.arg("create").arg("-q").arg("-f").arg(format.as_str());
-    if format == vcube_core::config::DiskFormat::Qcow2 {
-        cmd.arg("-o").arg("cluster_size=64k,lazy_refcounts=on,preallocation=metadata,compression_type=zstd");
+    let qcow2 = format == vcube_core::config::DiskFormat::Qcow2;
+    // zstd compression needs QEMU 5.1 built with zstd; without either, the image is made
+    // with the default compression instead of not at all.
+    let options: &[Option<&str>] = if qcow2 {
+        &[
+            Some("cluster_size=64k,lazy_refcounts=on,preallocation=metadata,compression_type=zstd"),
+            Some("cluster_size=64k,lazy_refcounts=on,preallocation=metadata"),
+        ]
+    } else {
+        &[None]
+    };
+    let mut last = String::new();
+    for o in options {
+        let mut cmd = Command::new(&program);
+        cmd.arg("create").arg("-q").arg("-f").arg(format.as_str());
+        if let Some(o) = o {
+            cmd.arg("-o").arg(o);
+        }
+        let out = cmd.arg(path).arg(format!("{size_gib}G")).output()?;
+        if out.status.success() {
+            return Ok(());
+        }
+        last = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+        let _ = std::fs::remove_file(path);
     }
-    let out = cmd.arg(path).arg(format!("{size_gib}G")).output()?;
-    if out.status.success() { Ok(()) } else { Err(std::io::Error::other(String::from_utf8_lossy(&out.stderr).trim().to_owned())) }
+    Err(std::io::Error::other(last))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn run_dirs_fit_sockets() {
+        let id = uuid::Uuid::new_v4();
+        let dir = run_dir(id);
+        assert!(dir.join("cube.sock").as_os_str().len() <= 107, "{}", dir.display());
+        let short = short_run_dir(id).unwrap();
+        assert!(short.as_os_str().len() <= MAX_SOCKET_DIR);
+    }
 }

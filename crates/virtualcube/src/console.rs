@@ -1,6 +1,6 @@
 //! The screen of a running machine, and the keyboard and pointer that go to it.
 
-use crate::theme;
+use crate::ui::theme;
 use cube_protocol::Message;
 use cube_protocol::keymap;
 use gpui::{

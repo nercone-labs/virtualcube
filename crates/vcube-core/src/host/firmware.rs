@@ -1,10 +1,12 @@
 //! UEFI firmware, found through QEMU's firmware descriptors (`docs/interop/firmware.json`),
 //! which every distribution installs, so no path is hard-coded.
 
+use super::Arch;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
-/// A UEFI firmware build for the q35 machine, with its variable store template.
+/// A UEFI firmware build for the machine VirtualCUBE uses on this architecture (q35 on
+/// x86-64, virt on AArch64), with its variable store template.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UefiFirmware {
     pub description: String,
@@ -53,16 +55,25 @@ struct Target {
     machines: Vec<String>,
 }
 
-/// Parses one descriptor; `None` for one that is not split-flash UEFI for x86-64 q35, or
-/// that needs a confidential-computing platform.
-pub fn parse_descriptor(text: &str) -> Option<UefiFirmware> {
+/// The machine type prefix firmware must support on `arch`.
+fn machine_prefix(arch: Arch) -> &'static str {
+    match arch {
+        Arch::X86_64 => "pc-q35",
+        Arch::Aarch64 => "virt",
+    }
+}
+
+/// Parses one descriptor; `None` for one that is not split-flash UEFI for `arch`'s machine,
+/// or that needs a confidential-computing platform.
+pub fn parse_descriptor(text: &str, arch: Arch) -> Option<UefiFirmware> {
     let d: Descriptor = serde_json::from_str(text).ok()?;
     if !d.interface_types.iter().any(|t| t == "uefi") || d.mapping.device != "flash" || d.mapping.mode.as_deref().unwrap_or("split") != "split" {
         return None;
     }
-    let q35 = d.targets.iter().any(|t| t.architecture == "x86_64" && t.machines.iter().any(|m| m.starts_with("pc-q35")));
+    let machine = machine_prefix(arch);
+    let supported = d.targets.iter().any(|t| t.architecture == arch.name() && t.machines.iter().any(|m| m.starts_with(machine)));
     let special = d.features.iter().any(|f| matches!(f.as_str(), "amd-sev-snp" | "intel-tdx" | "verbose-static")) && !d.features.iter().any(|f| f == "acpi-s3");
-    if !q35 || special {
+    if !supported || special {
         return None;
     }
     let code = d.mapping.executable?;
@@ -95,8 +106,8 @@ pub fn descriptor_dirs(qemu_binary: Option<&Path>) -> Vec<PathBuf> {
     dirs
 }
 
-/// Every usable firmware, in file-name order (lower numbers are preferred, as in QEMU).
-pub fn list(dirs: &[PathBuf]) -> Vec<UefiFirmware> {
+/// Every usable firmware for `arch`, in file-name order (lower numbers are preferred, as in QEMU).
+pub fn list(dirs: &[PathBuf], arch: Arch) -> Vec<UefiFirmware> {
     let mut files: Vec<(String, PathBuf)> = Vec::new();
     for dir in dirs {
         let Ok(entries) = std::fs::read_dir(dir) else { continue };
@@ -109,7 +120,11 @@ pub fn list(dirs: &[PathBuf]) -> Vec<UefiFirmware> {
         }
     }
     files.sort();
-    files.iter().filter_map(|(_, p)| parse_descriptor(&std::fs::read_to_string(p).ok()?)).filter(|f| f.code.is_file() && f.vars_template.is_file()).collect()
+    files
+        .iter()
+        .filter_map(|(_, p)| parse_descriptor(&std::fs::read_to_string(p).ok()?, arch))
+        .filter(|f| f.code.is_file() && f.vars_template.is_file())
+        .collect()
 }
 
 /// The firmware to boot with: with Secure Boot, one with Microsoft's keys enrolled if any,
@@ -135,15 +150,21 @@ mod tests {
 
     #[test]
     fn parses() {
-        let f = parse_descriptor(SB).unwrap();
+        let f = parse_descriptor(SB, Arch::X86_64).unwrap();
         assert!(f.secure_boot && f.enrolled_keys && f.requires_smm);
         assert_eq!(f.code, PathBuf::from("/fw/code.sb.fd"));
         let arm = SB.replace("x86_64", "aarch64");
-        assert!(parse_descriptor(&arm).is_none());
+        assert!(parse_descriptor(&arm, Arch::X86_64).is_none());
+        // AArch64 firmware is for the virt machine, not q35.
+        assert!(parse_descriptor(&arm, Arch::Aarch64).is_none());
+        let arm_virt = arm.replace("pc-q35-*", "virt-*").replace("\"requires-smm\",", "");
+        let arm_fw = parse_descriptor(&arm_virt, Arch::Aarch64).unwrap();
+        assert!(!arm_fw.requires_smm);
+        assert!(parse_descriptor(&arm_virt, Arch::X86_64).is_none());
         let memory = SB.replace("\"flash\"", "\"memory\"");
-        assert!(parse_descriptor(&memory).is_none());
+        assert!(parse_descriptor(&memory, Arch::X86_64).is_none());
         let plain = SB.replace("\"enrolled-keys\",", "").replace("\"secure-boot\"", "\"verbose-dynamic\"");
-        let plain = parse_descriptor(&plain).unwrap();
+        let plain = parse_descriptor(&plain, Arch::X86_64).unwrap();
         let both = [plain.clone(), f.clone()];
         assert_eq!(choose(&both, true), Some(&f));
         assert_eq!(choose(&both, false), Some(&plain));

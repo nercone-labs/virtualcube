@@ -13,6 +13,7 @@ description = "VirtualCUBE: a fast virtual machine manager for Linux, built with
 cube-protocol.workspace = true
 vcube-core.workspace = true
 vcube-vmm.workspace = true
+vcube-xr.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
 image.workspace = true

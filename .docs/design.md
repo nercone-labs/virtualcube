@@ -42,3 +42,28 @@ Binding a device to vfio-pci, reserving huge pages and creating a tap need root;
 ## Configuration is a file per machine
 
 `vm.toml` in the machine's directory, with `deny_unknown_fields`: a typo fails loudly instead of being ignored, and the directory can be copied to another host whole.
+
+## A machine starts with what the host has
+
+`vm.toml` can be copied to another host, and distributions build QEMU with different optional parts. `vcube_core::adapt` fits the configuration to the host just before the command line is built: it turns off what the host lacks and the guest can do without, and returns a sentence for each change, which the window shows. The file is not rewritten, so the machine gets the part back on a host that has it. What the guest cannot do without (KVM, QEMU, UEFI firmware on AArch64) still stops the start, with what to install.
+
+*Set aside:* refusing to start (what VirtualCUBE did first), which made every missing optional part a dead end; and changing the saved configuration, which would lose settings when a machine moves between hosts.
+
+## One command line, two machines
+
+x86-64 hosts use q35, AArch64 hosts the virt machine. They differ in a few places only (SMM and the PIT, Hyper-V enlightenments, VGA against a RAM framebuffer, the built-in AHCI controller, the TPM's interface), so `qemu::build` is one builder whose steps each make that choice, not two builders.
+
+## The window is laid out like Zed's
+
+VirtualCUBE is built with GPUI, Zed's toolkit, and follows Zed's layout because it fits: machines are like files in a project (a dock to pick them, tabs to keep several open), and keyboard-first actions with a command palette reach every function without menus. All state is in one `Workspace` entity; its views are methods in separate files, so no state has to be synchronised between entities.
+
+Global keys are bound in the context `Workspace && !Console`: while a guest's screen has the keyboard, every key goes to the guest, and only chords no guest needs (Ctrl+Alt+G, the "host key") are VirtualCUBE's.
+
+## VR
+
+A guest's VR runtime needs the headset as hardware: its USB devices passed through, and the GPU its panels are connected to. VirtualCUBE finds both (USB IDs for the devices; the EDID manufacturer codes the kernel uses to mark displays `non-desktop` for the panels, and the connector's PCI device for the GPU) and offers to pass them through.
+
+Showing a guest's screen in a headset on the host goes through OpenXR, as a quad composition layer: the runtime's compositor draws and reprojects it at the headset's rate, and VirtualCUBE only copies the guest's frame into the layer's swapchain when it changes. The OpenXR loader and Vulkan are opened at run time, so VirtualCUBE needs neither to start.
+
+*Set aside:* rendering the screen into a projection layer ourselves (a 3D renderer for a flat panel, and judder whenever the guest is slower than the headset); and forwarding the guest's OpenXR calls to the host's runtime (an API remoting layer like Venus, for OpenXR: a large project of its own).
+
