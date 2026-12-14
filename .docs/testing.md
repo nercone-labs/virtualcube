@@ -76,7 +76,7 @@ The Windows guest tools are tested by hand in a Windows 11 guest made in Virtual
 
 3. Create a Windows machine with the Windows ISO, add the CD to `cdroms` in its `vm.toml`, and set `secure_boot = false` (test signing needs it off). Start it and press a key to boot from the CD.
 
-`autounattend.xml` installs Windows unattended (user `vcube`, password `vcube-test`, signed in automatically). At the first sign-in, `setup.ps1` turns test signing on, trusts the build's test certificate, installs the MSI and restarts. The agent then connects: VirtualCUBE logs `guest agent … connected`, and the machine's Overview shows the guest. Logs are in `C:\vcube-test` in the guest. To try a new build, put it on the CD and run `update.ps1` from it as Administrator.
+`autounattend.xml` installs Windows unattended (user `vcube`, password `vcube-test`, signed in automatically). At the first sign-in, `setup.ps1` turns test signing on and restarts; at the next start, as a scheduled task, it installs the MSI (which trusts the build's test certificate). The agent then connects: VirtualCUBE logs `guest agent … connected`, and the machine's Overview shows the guest. Logs are in `C:\vcube-test` in the guest. To try a new build, put it on the CD and run `update.ps1` from it as Administrator.
 
 ## Releasing
 

@@ -815,169 +815,179 @@
         <translation>新しいマシン</translation>
     </message>
     <message>
-        <location filename="../qml/NewMachinePage.qml" line="68"/>
+        <location filename="../qml/NewMachinePage.qml" line="69"/>
         <source>Cancel</source>
         <translation>キャンセル</translation>
     </message>
     <message>
-        <location filename="../qml/NewMachinePage.qml" line="85"/>
+        <location filename="../qml/NewMachinePage.qml" line="86"/>
         <source>System</source>
         <translation>システム</translation>
     </message>
     <message>
-        <location filename="../qml/NewMachinePage.qml" line="90"/>
+        <location filename="../qml/NewMachinePage.qml" line="91"/>
         <source>Choose an installer ISO…</source>
         <translation>インストーラーの ISO を選択…</translation>
     </message>
     <message>
-        <location filename="../qml/NewMachinePage.qml" line="91"/>
+        <location filename="../qml/NewMachinePage.qml" line="92"/>
         <source>Optional: you can add one later.</source>
         <translation>省略可能: あとから追加できます。</translation>
     </message>
     <message>
-        <location filename="../qml/NewMachinePage.qml" line="97"/>
+        <location filename="../qml/NewMachinePage.qml" line="98"/>
         <source>Name</source>
         <translation>名前</translation>
     </message>
     <message>
-        <location filename="../qml/NewMachinePage.qml" line="98"/>
+        <location filename="../qml/NewMachinePage.qml" line="99"/>
         <source>My machine</source>
         <translation>マイマシン</translation>
     </message>
     <message>
-        <location filename="../qml/NewMachinePage.qml" line="102"/>
+        <location filename="../qml/NewMachinePage.qml" line="103"/>
         <source>Linux</source>
         <translation>Linux</translation>
     </message>
     <message>
-        <location filename="../qml/NewMachinePage.qml" line="103"/>
+        <location filename="../qml/NewMachinePage.qml" line="104"/>
         <source>Fast virtio devices, 3D graphics.</source>
         <translation>高速な virtio デバイスと 3D グラフィックス。</translation>
     </message>
     <message>
-        <location filename="../qml/NewMachinePage.qml" line="108"/>
+        <location filename="../qml/NewMachinePage.qml" line="109"/>
         <source>Windows</source>
         <translation>Windows</translation>
     </message>
     <message>
-        <location filename="../qml/NewMachinePage.qml" line="109"/>
+        <location filename="../qml/NewMachinePage.qml" line="110"/>
         <source>Devices its installer has drivers for, Secure Boot and a TPM for Windows 11, Hyper-V enlightenments.</source>
         <translation>インストーラーにドライバーがあるデバイス、Windows 11 向けのセキュアブートと TPM、Hyper-V 拡張。</translation>
     </message>
     <message>
-        <location filename="../qml/NewMachinePage.qml" line="114"/>
+        <location filename="../qml/NewMachinePage.qml" line="115"/>
         <source>Other</source>
         <translation>その他</translation>
     </message>
     <message>
-        <location filename="../qml/NewMachinePage.qml" line="115"/>
+        <location filename="../qml/NewMachinePage.qml" line="116"/>
         <source>Devices every system can use.</source>
         <translation>どのシステムでも使えるデバイス。</translation>
     </message>
     <message>
-        <location filename="../qml/NewMachinePage.qml" line="122"/>
+        <location filename="../qml/NewMachinePage.qml" line="123"/>
         <source>Hardware</source>
         <translation>ハードウェア</translation>
     </message>
     <message>
-        <location filename="../qml/NewMachinePage.qml" line="127"/>
+        <location filename="../qml/NewMachinePage.qml" line="128"/>
         <source>Virtual CPUs</source>
         <translation>仮想 CPU</translation>
     </message>
     <message>
-        <location filename="../qml/NewMachinePage.qml" line="128"/>
-        <location filename="../qml/NewMachinePage.qml" line="137"/>
+        <location filename="../qml/NewMachinePage.qml" line="129"/>
+        <location filename="../qml/NewMachinePage.qml" line="138"/>
         <source>The host has %1.</source>
         <translation>ホストには %1 あります。</translation>
     </message>
     <message>
-        <location filename="../qml/NewMachinePage.qml" line="136"/>
+        <location filename="../qml/NewMachinePage.qml" line="137"/>
         <source>Memory (GiB)</source>
         <translation>メモリー (GiB)</translation>
     </message>
     <message>
-        <location filename="../qml/NewMachinePage.qml" line="145"/>
+        <location filename="../qml/NewMachinePage.qml" line="146"/>
         <source>Use an existing disk image</source>
         <translation>既存のディスクイメージを使う</translation>
     </message>
     <message>
-        <location filename="../qml/NewMachinePage.qml" line="150"/>
+        <location filename="../qml/NewMachinePage.qml" line="151"/>
         <source>Disk (GiB)</source>
         <translation>ディスク (GiB)</translation>
     </message>
     <message>
-        <location filename="../qml/NewMachinePage.qml" line="151"/>
+        <location filename="../qml/NewMachinePage.qml" line="152"/>
         <source>It takes only the space the guest uses. 0 for no disk.</source>
         <translation>ゲストが使った分だけ容量を消費します。0 でディスクなし。</translation>
     </message>
     <message>
-        <location filename="../qml/NewMachinePage.qml" line="159"/>
+        <location filename="../qml/NewMachinePage.qml" line="160"/>
         <source>Choose a disk image…</source>
         <translation>ディスクイメージを選択…</translation>
     </message>
     <message>
-        <location filename="../qml/NewMachinePage.qml" line="166"/>
+        <location filename="../qml/NewMachinePage.qml" line="167"/>
         <source>Copy it into the machine</source>
         <translation>マシンの中にコピーする</translation>
     </message>
     <message>
-        <location filename="../qml/NewMachinePage.qml" line="167"/>
+        <location filename="../qml/NewMachinePage.qml" line="168"/>
         <source>Else the machine uses it where it is.</source>
         <translation>コピーしない場合、マシンは元の場所のイメージを使います。</translation>
     </message>
     <message>
-        <location filename="../qml/NewMachinePage.qml" line="172"/>
+        <location filename="../qml/NewMachinePage.qml" line="173"/>
         <source>Before you start</source>
         <translation>始める前に</translation>
     </message>
     <message>
-        <location filename="../qml/NewMachinePage.qml" line="180"/>
+        <location filename="../qml/NewMachinePage.qml" line="181"/>
         <source>Windows needs drivers for virtio devices</source>
         <translation>Windows には virtio デバイス用のドライバーが必要です</translation>
     </message>
     <message>
-        <location filename="../qml/NewMachinePage.qml" line="181"/>
+        <location filename="../qml/NewMachinePage.qml" line="182"/>
         <source>Its installer finds the disk (NVMe) and network (e1000e) VirtualCUBE gives it. Install the guest tools afterwards, from the CD in the machine.</source>
         <translation>インストーラーは VirtualCUBE が渡すディスク (NVMe) とネットワーク (e1000e) を認識します。インストール後に、マシンの CD からゲストツールをインストールしてください。</translation>
     </message>
     <message>
-        <location filename="../qml/NewMachinePage.qml" line="187"/>
+        <location filename="../qml/NewMachinePage.qml" line="192"/>
+        <source>Secure Boot</source>
+        <translation>セキュアブート</translation>
+    </message>
+    <message>
+        <location filename="../qml/NewMachinePage.qml" line="193"/>
+        <source>The guest tools&apos; driver is test-signed for now: Windows loads it only with Secure Boot off and test signing on (bcdedit /set testsigning on). Windows 11&apos;s installer checks for Secure Boot; if it refuses to go on, leave this on and turn Secure Boot off in the machine&apos;s settings once Windows is installed, before the guest tools.</source>
+        <translation>ゲストツールのドライバーは現在テスト署名のため、Windows はセキュアブートがオフでテスト署名がオン (bcdedit /set testsigning on) のときにだけ読み込みます。Windows 11 のインストーラーはセキュアブートを確認します。先へ進めない場合は、これをオンのままにして、Windows のインストール後、ゲストツールの前にマシンの設定でセキュアブートをオフにしてください。</translation>
+    </message>
+    <message>
+        <location filename="../qml/NewMachinePage.qml" line="198"/>
         <source>Start it when it is made</source>
         <translation>作成したら起動する</translation>
     </message>
     <message>
-        <location filename="../qml/NewMachinePage.qml" line="192"/>
+        <location filename="../qml/NewMachinePage.qml" line="203"/>
         <source>Creating…</source>
         <translation>作成しています…</translation>
     </message>
     <message>
-        <location filename="../qml/NewMachinePage.qml" line="192"/>
+        <location filename="../qml/NewMachinePage.qml" line="203"/>
         <source>Create</source>
         <translation>作成</translation>
     </message>
     <message>
-        <location filename="../qml/NewMachinePage.qml" line="200"/>
+        <location filename="../qml/NewMachinePage.qml" line="211"/>
         <source>Choose an installer ISO</source>
         <translation>インストーラーの ISO を選択</translation>
     </message>
     <message>
-        <location filename="../qml/NewMachinePage.qml" line="201"/>
+        <location filename="../qml/NewMachinePage.qml" line="212"/>
         <source>Disc images (*.iso *.img)</source>
         <translation>ディスクイメージ (*.iso *.img)</translation>
     </message>
     <message>
-        <location filename="../qml/NewMachinePage.qml" line="201"/>
         <location filename="../qml/NewMachinePage.qml" line="212"/>
+        <location filename="../qml/NewMachinePage.qml" line="223"/>
         <source>All files (*)</source>
         <translation>すべてのファイル (*)</translation>
     </message>
     <message>
-        <location filename="../qml/NewMachinePage.qml" line="211"/>
+        <location filename="../qml/NewMachinePage.qml" line="222"/>
         <source>Choose a disk image</source>
         <translation>ディスクイメージを選択</translation>
     </message>
     <message>
-        <location filename="../qml/NewMachinePage.qml" line="212"/>
+        <location filename="../qml/NewMachinePage.qml" line="223"/>
         <source>Disk images (*.qcow2 *.img *.raw)</source>
         <translation>ディスクイメージ (*.qcow2 *.img *.raw)</translation>
     </message>
@@ -1298,7 +1308,7 @@
     </message>
     <message>
         <location filename="../qml/SettingsView.qml" line="99"/>
-        <location filename="../qml/SettingsView.qml" line="573"/>
+        <location filename="../qml/SettingsView.qml" line="575"/>
         <source>virtio (fastest)</source>
         <translation>virtio (最速)</translation>
     </message>
@@ -1355,7 +1365,7 @@
     <message>
         <location filename="../qml/SettingsView.qml" line="102"/>
         <location filename="../qml/SettingsView.qml" line="104"/>
-        <location filename="../qml/SettingsView.qml" line="739"/>
+        <location filename="../qml/SettingsView.qml" line="741"/>
         <source>None</source>
         <translation>なし</translation>
     </message>
@@ -1491,518 +1501,523 @@
         <translation>セキュアブート</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="267"/>
+        <location filename="../qml/SettingsView.qml" line="268"/>
+        <source>Windows 11&apos;s installer checks for it. Turn it off to install the guest tools: their driver is test-signed for now, and Windows loads it only with Secure Boot off and test signing on.</source>
+        <translation>Windows 11 のインストーラーが確認します。ゲストツールをインストールするにはオフにしてください。ドライバーは現在テスト署名のため、Windows はセキュアブートがオフでテスト署名がオンのときにだけ読み込みます。</translation>
+    </message>
+    <message>
+        <location filename="../qml/SettingsView.qml" line="269"/>
         <source>Windows 11 needs it.</source>
         <translation>Windows 11 に必要です。</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="278"/>
+        <location filename="../qml/SettingsView.qml" line="280"/>
         <source>TPM 2.0</source>
         <translation>TPM 2.0</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="279"/>
+        <location filename="../qml/SettingsView.qml" line="281"/>
         <source>An emulated TPM; Windows 11 needs it.</source>
         <translation>エミュレートされた TPM。Windows 11 に必要です。</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="291"/>
+        <location filename="../qml/SettingsView.qml" line="293"/>
         <source>Graphics and display</source>
         <translation>グラフィックスと表示</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="295"/>
+        <location filename="../qml/SettingsView.qml" line="297"/>
         <source>Graphics</source>
         <translation>グラフィックス</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="310"/>
+        <location filename="../qml/SettingsView.qml" line="312"/>
         <source>Windows has no driver for virtio-gpu&apos;s 3D: it shows the Basic display. Pass a GPU through for 3D in Windows.</source>
         <translation>Windows には virtio-gpu の 3D ドライバーがないため、ベーシック表示になります。Windows で 3D を使うには GPU をパススルーしてください。</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="316"/>
+        <location filename="../qml/SettingsView.qml" line="318"/>
         <source>Choose the GPU under PCI devices below.</source>
         <translation>下の「PCI デバイス」で GPU を選んでください。</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="321"/>
+        <location filename="../qml/SettingsView.qml" line="323"/>
         <source>Vulkan (Venus)</source>
         <translation>Vulkan (Venus)</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="322"/>
+        <location filename="../qml/SettingsView.qml" line="324"/>
         <source>Vulkan, and OpenGL and OpenCL on top of it, for Linux guests with Mesa.</source>
         <translation>Mesa を使う Linux ゲスト向けに、Vulkan と、その上で動く OpenGL・OpenCL を提供します。</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="332"/>
+        <location filename="../qml/SettingsView.qml" line="334"/>
         <source>GPU memory for the guest</source>
         <translation>ゲスト用の GPU メモリー</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="333"/>
+        <location filename="../qml/SettingsView.qml" line="335"/>
         <source>Host memory for blob resources (Venus needs some).</source>
         <translation>blob リソース用のホストメモリー (Venus に必要)。</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="343"/>
+        <location filename="../qml/SettingsView.qml" line="345"/>
         <source>Render on</source>
         <translation>描画に使う GPU</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="344"/>
-        <location filename="../qml/SettingsView.qml" line="833"/>
+        <location filename="../qml/SettingsView.qml" line="346"/>
+        <location filename="../qml/SettingsView.qml" line="835"/>
         <source>Automatic</source>
         <translation>自動</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="353"/>
+        <location filename="../qml/SettingsView.qml" line="355"/>
         <source>Show the screen</source>
         <translation>画面の表示先</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="370"/>
+        <location filename="../qml/SettingsView.qml" line="372"/>
         <source>Resolution at start</source>
         <translation>起動時の解像度</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="401"/>
+        <location filename="../qml/SettingsView.qml" line="403"/>
         <source>Disks</source>
         <translation>ディスク</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="415"/>
+        <location filename="../qml/SettingsView.qml" line="417"/>
         <source>Disk %1</source>
         <translation>ディスク %1</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="421"/>
+        <location filename="../qml/SettingsView.qml" line="423"/>
         <source>Grow…</source>
         <translation>拡張…</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="430"/>
+        <location filename="../qml/SettingsView.qml" line="432"/>
         <source>Remove…</source>
         <translation>取り外す…</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="440"/>
+        <location filename="../qml/SettingsView.qml" line="442"/>
         <source>Connected as</source>
         <translation>接続方式</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="448"/>
+        <location filename="../qml/SettingsView.qml" line="450"/>
         <source>Cache</source>
         <translation>キャッシュ</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="456"/>
+        <location filename="../qml/SettingsView.qml" line="458"/>
         <source>Pass discards through (TRIM)</source>
         <translation>Discard (TRIM) を通す</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="461"/>
+        <location filename="../qml/SettingsView.qml" line="463"/>
         <source>Read only</source>
         <translation>読み取り専用</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="470"/>
+        <location filename="../qml/SettingsView.qml" line="472"/>
         <source>Add a disk…</source>
         <translation>ディスクを追加…</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="472"/>
+        <location filename="../qml/SettingsView.qml" line="474"/>
         <source>Shut the machine down to add disks.</source>
         <translation>ディスクを追加するにはマシンをシャットダウンしてください。</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="478"/>
+        <location filename="../qml/SettingsView.qml" line="480"/>
         <source>CD and DVD drives</source>
         <translation>CD/DVD ドライブ</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="497"/>
+        <location filename="../qml/SettingsView.qml" line="499"/>
         <source>Change…</source>
         <translation>変更…</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="505"/>
+        <location filename="../qml/SettingsView.qml" line="507"/>
         <source>Eject</source>
         <translation>取り出す</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="505"/>
-        <location filename="../qml/SettingsView.qml" line="998"/>
+        <location filename="../qml/SettingsView.qml" line="507"/>
+        <location filename="../qml/SettingsView.qml" line="1000"/>
         <source>Remove</source>
         <translation>取り外す</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="515"/>
+        <location filename="../qml/SettingsView.qml" line="517"/>
         <source>Add an ISO…</source>
         <translation>ISO を追加…</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="526"/>
+        <location filename="../qml/SettingsView.qml" line="528"/>
         <source>Network</source>
         <translation>ネットワーク</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="536"/>
+        <location filename="../qml/SettingsView.qml" line="538"/>
         <source>User (NAT, no setup)</source>
         <translation>ユーザー (NAT、設定不要)</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="536"/>
-        <location filename="../qml/SettingsView.qml" line="559"/>
+        <location filename="../qml/SettingsView.qml" line="538"/>
+        <location filename="../qml/SettingsView.qml" line="561"/>
         <source>Bridge</source>
         <translation>ブリッジ</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="536"/>
-        <location filename="../qml/SettingsView.qml" line="566"/>
+        <location filename="../qml/SettingsView.qml" line="538"/>
+        <location filename="../qml/SettingsView.qml" line="568"/>
         <source>Tap device</source>
         <translation>tap デバイス</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="541"/>
+        <location filename="../qml/SettingsView.qml" line="543"/>
         <source>Adapter %1</source>
         <translation>アダプター %1</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="572"/>
+        <location filename="../qml/SettingsView.qml" line="574"/>
         <source>Model</source>
         <translation>モデル</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="573"/>
+        <location filename="../qml/SettingsView.qml" line="575"/>
         <source>Intel e1000e (Windows installers)</source>
         <translation>Intel e1000e (Windows インストーラー向け)</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="582"/>
+        <location filename="../qml/SettingsView.qml" line="584"/>
         <source>Remove this adapter</source>
         <translation>このアダプターを削除</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="594"/>
+        <location filename="../qml/SettingsView.qml" line="596"/>
         <source>Add a network adapter</source>
         <translation>ネットワークアダプターを追加</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="605"/>
-        <location filename="../qml/SettingsView.qml" line="609"/>
+        <location filename="../qml/SettingsView.qml" line="607"/>
+        <location filename="../qml/SettingsView.qml" line="611"/>
         <source>Sound</source>
         <translation>サウンド</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="619"/>
+        <location filename="../qml/SettingsView.qml" line="621"/>
         <source>Play through</source>
         <translation>再生先</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="628"/>
+        <location filename="../qml/SettingsView.qml" line="630"/>
         <source>Microphone</source>
         <translation>マイク</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="629"/>
+        <location filename="../qml/SettingsView.qml" line="631"/>
         <source>Give the guest the host&apos;s microphone.</source>
         <translation>ホストのマイクをゲストに渡します。</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="637"/>
+        <location filename="../qml/SettingsView.qml" line="639"/>
         <source>USB devices</source>
         <translation>USB デバイス</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="642"/>
+        <location filename="../qml/SettingsView.qml" line="644"/>
         <source>No USB devices found.</source>
         <translation>USB デバイスが見つかりません。</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="651"/>
+        <location filename="../qml/SettingsView.qml" line="653"/>
         <source>plugged in now</source>
         <translation>現在接続中</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="660"/>
+        <location filename="../qml/SettingsView.qml" line="662"/>
         <source>Unplug</source>
         <translation>取り外す</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="660"/>
+        <location filename="../qml/SettingsView.qml" line="662"/>
         <source>Plug in now</source>
         <translation>今すぐ接続</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="667"/>
+        <location filename="../qml/SettingsView.qml" line="669"/>
         <source>Look again</source>
         <translation>再検出</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="674"/>
+        <location filename="../qml/SettingsView.qml" line="676"/>
         <source>PCI devices (passthrough)</source>
         <translation>PCI デバイス (パススルー)</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="682"/>
+        <location filename="../qml/SettingsView.qml" line="684"/>
         <source>Show every device</source>
         <translation>すべてのデバイスを表示</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="683"/>
+        <location filename="../qml/SettingsView.qml" line="685"/>
         <source>Only GPUs and devices chosen are listed otherwise.</source>
         <translation>オフの場合は GPU と選択済みのデバイスだけを表示します。</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="697"/>
+        <location filename="../qml/SettingsView.qml" line="699"/>
         <source>IOMMU group %1</source>
         <translation>IOMMU グループ %1</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="699"/>
+        <location filename="../qml/SettingsView.qml" line="701"/>
         <source>the host uses it</source>
         <translation>ホストが使用中</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="714"/>
+        <location filename="../qml/SettingsView.qml" line="716"/>
         <source>The host is using this device (its screen or disks): while the machine runs, the host goes without it.</source>
         <translation>ホストがこのデバイス (画面やディスク) を使っています: マシンの実行中、ホストはこのデバイスを使えなくなります。</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="718"/>
+        <location filename="../qml/SettingsView.qml" line="720"/>
         <source>Primary display adapter</source>
         <translation>プライマリディスプレイアダプター</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="719"/>
+        <location filename="../qml/SettingsView.qml" line="721"/>
         <source>For GPUs that must show the firmware&apos;s screens.</source>
         <translation>ファームウェアの画面を表示する必要がある GPU 向け。</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="733"/>
+        <location filename="../qml/SettingsView.qml" line="735"/>
         <source>Camera</source>
         <translation>カメラ</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="737"/>
+        <location filename="../qml/SettingsView.qml" line="739"/>
         <source>Host camera for the guest</source>
         <translation>ゲストに渡すホストのカメラ</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="738"/>
+        <location filename="../qml/SettingsView.qml" line="740"/>
         <source>Through the guest agent (Linux guests). For Windows, pass the camera through as a USB device.</source>
         <translation>ゲストエージェント経由 (Linux ゲスト)。Windows では、カメラを USB デバイスとしてパススルーしてください。</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="757"/>
+        <location filename="../qml/SettingsView.qml" line="759"/>
         <source>Guest integration</source>
         <translation>ゲスト統合</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="761"/>
+        <location filename="../qml/SettingsView.qml" line="763"/>
         <source>CUBE device</source>
         <translation>CUBE デバイス</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="762"/>
+        <location filename="../qml/SettingsView.qml" line="764"/>
         <source>How the guest tools talk to VirtualCUBE.</source>
         <translation>ゲストツールが VirtualCUBE と通信するためのデバイスです。</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="772"/>
+        <location filename="../qml/SettingsView.qml" line="774"/>
         <source>Share the clipboard</source>
         <translation>クリップボードを共有</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="778"/>
+        <location filename="../qml/SettingsView.qml" line="780"/>
         <source>Fit the guest&apos;s screen to the window</source>
         <translation>ゲストの画面サイズをウィンドウに合わせる</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="784"/>
+        <location filename="../qml/SettingsView.qml" line="786"/>
         <source>Keep the guest&apos;s clock right</source>
         <translation>ゲストの時計を合わせる</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="790"/>
+        <location filename="../qml/SettingsView.qml" line="792"/>
         <source>Attach the Guest Tools CD</source>
         <translation>ゲストツール CD を接続</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="796"/>
+        <location filename="../qml/SettingsView.qml" line="798"/>
         <source>Shared memory</source>
         <translation>共有メモリー</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="797"/>
+        <location filename="../qml/SettingsView.qml" line="799"/>
         <source>More for captured screens of passed-through GPUs at high resolutions.</source>
         <translation>パススルーした GPU の画面を高解像度でキャプチャーするなら多めに。</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="808"/>
+        <location filename="../qml/SettingsView.qml" line="810"/>
         <source>VR</source>
         <translation>VR</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="812"/>
+        <location filename="../qml/SettingsView.qml" line="814"/>
         <source>Pass VR headsets through</source>
         <translation>VR ヘッドセットをパススルー</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="813"/>
+        <location filename="../qml/SettingsView.qml" line="815"/>
         <source>Headsets and controllers plugged into the host go to the guest&apos;s own VR runtime. Pass the headset&apos;s GPU through too.</source>
         <translation>ホストに接続したヘッドセットとコントローラーを、ゲストの VR ランタイムに渡します。ヘッドセットをつないだ GPU もパススルーしてください。</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="818"/>
+        <location filename="../qml/SettingsView.qml" line="820"/>
         <source>Show the screen in the host&apos;s headset</source>
         <translation>ホストのヘッドセットに画面を表示</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="819"/>
+        <location filename="../qml/SettingsView.qml" line="821"/>
         <source>Through %1.</source>
         <translation>%1 を使います。</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="819"/>
+        <location filename="../qml/SettingsView.qml" line="821"/>
         <source>Needs an OpenXR runtime (Monado, SteamVR, WiVRn…).</source>
         <translation>OpenXR ランタイム (Monado、SteamVR、WiVRn など) が必要です。</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="827"/>
+        <location filename="../qml/SettingsView.qml" line="829"/>
         <source>Advanced</source>
         <translation>詳細</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="831"/>
+        <location filename="../qml/SettingsView.qml" line="833"/>
         <source>QEMU</source>
         <translation>QEMU</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="832"/>
+        <location filename="../qml/SettingsView.qml" line="834"/>
         <source>Automatic picks, for each start, the QEMU on this host that gives the machine the most.</source>
         <translation>「自動」では、起動のたびに、このホストでマシンに最も多くの機能を提供できる QEMU を選びます。</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="842"/>
+        <location filename="../qml/SettingsView.qml" line="844"/>
         <source>Extra QEMU arguments</source>
         <translation>QEMU の追加引数</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="850"/>
+        <location filename="../qml/SettingsView.qml" line="852"/>
         <source>Show the QEMU command line</source>
         <translation>QEMU のコマンドラインを表示</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="859"/>
+        <location filename="../qml/SettingsView.qml" line="861"/>
         <source>Folder</source>
         <translation>フォルダー</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="880"/>
+        <location filename="../qml/SettingsView.qml" line="882"/>
         <source>Changes apply at the machine&apos;s next start.</source>
         <translation>変更はマシンの次回起動から反映されます。</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="880"/>
+        <location filename="../qml/SettingsView.qml" line="882"/>
         <source>Unsaved changes</source>
         <translation>未保存の変更があります</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="884"/>
+        <location filename="../qml/SettingsView.qml" line="886"/>
         <source>Revert</source>
         <translation>元に戻す</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="889"/>
+        <location filename="../qml/SettingsView.qml" line="891"/>
         <source>Apply</source>
         <translation>適用</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="901"/>
+        <location filename="../qml/SettingsView.qml" line="903"/>
         <source>Choose an ISO</source>
         <translation>ISO を選択</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="902"/>
+        <location filename="../qml/SettingsView.qml" line="904"/>
         <source>Disc images (*.iso *.img)</source>
         <translation>ディスクイメージ (*.iso *.img)</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="902"/>
-        <location filename="../qml/SettingsView.qml" line="954"/>
+        <location filename="../qml/SettingsView.qml" line="904"/>
+        <location filename="../qml/SettingsView.qml" line="956"/>
         <source>All files (*)</source>
         <translation>すべてのファイル (*)</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="908"/>
+        <location filename="../qml/SettingsView.qml" line="910"/>
         <source>Add a disk</source>
         <translation>ディスクを追加</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="913"/>
+        <location filename="../qml/SettingsView.qml" line="915"/>
         <source>Size</source>
         <translation>サイズ</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="927"/>
+        <location filename="../qml/SettingsView.qml" line="929"/>
         <source>The image grows as the guest writes to it.</source>
         <translation>イメージはゲストが書き込むにつれて大きくなります。</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="933"/>
+        <location filename="../qml/SettingsView.qml" line="935"/>
         <source>Use an existing image…</source>
         <translation>既存のイメージを使う…</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="941"/>
+        <location filename="../qml/SettingsView.qml" line="943"/>
         <source>Add</source>
         <translation>追加</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="953"/>
+        <location filename="../qml/SettingsView.qml" line="955"/>
         <source>Choose a disk image</source>
         <translation>ディスクイメージを選択</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="954"/>
+        <location filename="../qml/SettingsView.qml" line="956"/>
         <source>Disk images (*.qcow2 *.img *.raw)</source>
         <translation>ディスクイメージ (*.qcow2 *.img *.raw)</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="962"/>
+        <location filename="../qml/SettingsView.qml" line="964"/>
         <source>Grow disk %1</source>
         <translation>ディスク %1 を拡張</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="963"/>
+        <location filename="../qml/SettingsView.qml" line="965"/>
         <source>Then grow the partition in the guest to use the space. A disk cannot shrink.</source>
         <translation>空き容量を使うには、ゲスト内でパーティションも拡張してください。ディスクは縮小できません。</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="978"/>
+        <location filename="../qml/SettingsView.qml" line="980"/>
         <source>Grow</source>
         <translation>拡張</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="990"/>
+        <location filename="../qml/SettingsView.qml" line="992"/>
         <source>Remove disk %1?</source>
         <translation>ディスク %1 を取り外しますか?</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="994"/>
+        <location filename="../qml/SettingsView.qml" line="996"/>
         <source>Delete its image too</source>
         <translation>イメージファイルも削除する</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="1010"/>
+        <location filename="../qml/SettingsView.qml" line="1012"/>
         <source>QEMU command line</source>
         <translation>QEMU のコマンドライン</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsView.qml" line="1020"/>
+        <location filename="../qml/SettingsView.qml" line="1022"/>
         <source>Copy</source>
         <translation>コピー</translation>
     </message>

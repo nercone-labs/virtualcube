@@ -17,7 +17,7 @@ VirtualCUBE attaches the guest tools CD (`cube-guest-tools.iso`, label `CUBE_TOO
 
 ```
 linux/     cube-agent-x86_64, cube-agent-aarch64, install.sh and its files
-windows/   VirtualCUBE-GuestTools-x64.msi, install.ps1, cube-agent.exe, driver/
+windows/   VirtualCUBE-GuestTools-x64.msi, install.ps1, driver.ps1, cube-agent.exe, driver/
 ```
 
 ## Windows
@@ -31,21 +31,12 @@ Without Windows Installer, run `windows\install.ps1` as Administrator; `install.
 
 ### Test signing
 
-Until the driver goes through Microsoft's attestation signing, releases are test-signed with a certificate made for each build, and Windows only loads them with test signing on:
+Until the driver goes through Microsoft's attestation signing, releases are test-signed with a certificate made for each build, and Windows loads the driver only when it was started with test signing on. Secure Boot keeps test signing off, so a Windows machine needs, before the guest tools:
 
-1. Turn **Secure Boot** off in the machine's settings (Sound, firmware and camera page).
-2. In the guest, run `bcdedit /set testsigning on` as Administrator and restart.
-3. Trust the build's certificate, as Administrator, in the CD's `windows` folder:
+1. **Secure Boot off**: turn off **Secure Boot** when creating the machine, or later in its settings (Firmware and security) while it is shut down. Windows 11's installer checks for Secure Boot, so it may be simplest to install Windows with it on and turn it off afterwards; Windows 11 runs without it.
+2. **Test signing on**: in the guest, run `bcdedit /set testsigning on` as Administrator and restart. Windows then shows "Test Mode" in a corner of the desktop.
 
-   ```powershell
-   $cert = (Get-AuthenticodeSignature driver\cubepci.cat).SignerCertificate
-   foreach ($store in 'Root', 'TrustedPublisher') {
-     $s = New-Object Security.Cryptography.X509Certificates.X509Store($store, 'LocalMachine')
-     $s.Open('ReadWrite'); $s.Add($cert); $s.Close()
-   }
-   ```
-
-4. Run the MSI.
+The MSI checks this and refuses to install, saying what to do, when test signing is off. It trusts the build's certificate itself (in the Root and TrustedPublisher stores of the machine) and removes it again when the tools are uninstalled; `install.ps1` does the same through `driver.ps1`.
 
 ### Screen size
 

@@ -264,7 +264,9 @@ ColumnLayout {
                 FormCard.FormDelegateSeparator {}
                 FormCard.FormSwitchDelegate {
                     text: qsTr("Secure Boot")
-                    description: qsTr("Windows 11 needs it.")
+                    description: view.get("os", "linux") === "windows"
+                        ? qsTr("Windows 11's installer checks for it. Turn it off to install the guest tools: their driver is test-signed for now, and Windows loads it only with Secure Boot off and test signing on.")
+                        : qsTr("Windows 11 needs it.")
                     enabled: view.get("firmware.kind", "uefi") === "uefi"
                     checked: view.get("firmware.secure_boot", false)
                     onToggled: view.set("firmware.secure_boot", checked)

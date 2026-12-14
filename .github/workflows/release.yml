@@ -110,9 +110,11 @@ jobs:
           path: out/
           if-no-files-found: error
 
+  # The window and the guest tools CD go into the shared workflow's archives, so that
+  # install.sh installs the CD where the engine looks for it.
   gui-package:
-    name: Add the window to the archives
-    needs: [plan, gui]
+    name: Add the window and the guest tools CD to the archives
+    needs: [plan, gui, guest-tools]
     runs-on: ubuntu-latest
     permissions:
       contents: write

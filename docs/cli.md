@@ -31,6 +31,7 @@ Every command takes `--json` to print what the engine answered, for scripts. `vc
 | `--disk-bus virtio\|nvme\|sata` | |
 | `--existing-disk IMAGE [--copy]` | Use an image instead of a new disk, where it is or copied in |
 | `--iso INSTALLER.iso` | |
+| `--no-secure-boot` | Without Secure Boot, which Windows machines otherwise have; the Windows guest tools need it off for now ([guest-tools.md](guest-tools.md#test-signing)) |
 | `--start` | Start it at once |
 
 ## Settings

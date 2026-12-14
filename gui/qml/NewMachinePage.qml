@@ -50,6 +50,7 @@ FormCard.FormCardPage {
             iso: page.iso || null,
             existing_disk: existingSwitch.checked && page.existing ? page.existing : null,
             copy_disk: copyExisting.checked,
+            secure_boot: page.os === "windows" ? secureBoot.checked : null,
             start: startNow.checked
         }
         EngineClient.call("vm.create", p, function (r, e) {
@@ -181,6 +182,16 @@ FormCard.FormCardPage {
             description: qsTr("Its installer finds the disk (NVMe) and network (e1000e) VirtualCUBE gives it. Install the guest tools afterwards, from the CD in the machine.")
             textItem.wrapMode: Text.Wrap
             descriptionItem.wrapMode: Text.Wrap
+        }
+        FormCard.FormDelegateSeparator {
+            visible: page.os === "windows"
+        }
+        FormCard.FormSwitchDelegate {
+            id: secureBoot
+            visible: page.os === "windows"
+            text: qsTr("Secure Boot")
+            description: qsTr("The guest tools' driver is test-signed for now: Windows loads it only with Secure Boot off and test signing on (bcdedit /set testsigning on). Windows 11's installer checks for Secure Boot; if it refuses to go on, leave this on and turn Secure Boot off in the machine's settings once Windows is installed, before the guest tools.")
+            checked: true
         }
         FormCard.FormSwitchDelegate {
             id: startNow

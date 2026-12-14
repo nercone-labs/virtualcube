@@ -538,6 +538,11 @@ impl Engine {
             GuestOs::Windows => DiskBus::Nvme,
             GuestOs::Other => DiskBus::Sata,
         });
+        if let Some(secure_boot) = p.secure_boot
+            && c.firmware.kind == FirmwareKind::Uefi
+        {
+            c.firmware.secure_boot = secure_boot;
+        }
         if let Some(iso) = &p.iso {
             let iso = std::path::absolute(iso).map_err(|e| err(ErrorCode::Io, e.to_string()))?;
             if !iso.is_file() {

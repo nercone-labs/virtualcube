@@ -182,6 +182,10 @@ struct CreateArgs {
     /// An installer ISO
     #[arg(long)]
     iso: Option<PathBuf>,
+    /// Without Secure Boot, which Windows machines otherwise have: the Windows guest tools'
+    /// driver is test-signed for now, and Windows loads it only with Secure Boot off
+    #[arg(long)]
+    no_secure_boot: bool,
     /// Start it at once
     #[arg(long)]
     start: bool,
@@ -478,6 +482,7 @@ fn run(command: Command, ctx: &Ctx) -> Res {
                 existing_disk: a.existing_disk,
                 copy_disk: a.copy,
                 iso: a.iso,
+                secure_boot: a.no_secure_boot.then_some(false),
                 start: a.start,
                 config: None,
             };

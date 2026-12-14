@@ -4,12 +4,27 @@
   wix build Product.wxs -ext WixToolset.Util.wixext -arch x64
       -d Version=0.1.0 -d AgentExe=path\to\cube-agent.exe -d DriverDir=path\to\driver
       -o VirtualCUBE-GuestTools-x64.msi
+
+  The driver is test-signed: the MSI refuses to install unless Windows was started with test
+  signing on, and trusts the build's certificate itself (driver.ps1). Once the driver is
+  attestation-signed by Microsoft, build with -d AttestationSigned=yes to drop the check.
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
   <Package Name="VirtualCUBE Guest Tools" Manufacturer="VirtualCUBE" Version="$(var.Version)"
            UpgradeCode="7c0be5a1-0b3e-4c8e-9d2a-c0be00000001" Scope="perMachine" Compressed="yes">
     <MajorUpgrade DowngradeErrorMessage="A newer version of the VirtualCUBE Guest Tools is already installed." />
     <MediaTemplate EmbedCab="yes" />
+
+<?ifndef AttestationSigned ?>
+    <!-- Windows loads a test-signed driver only when it was started with test signing on, which
+         Secure Boot prevents. Without this check the install would succeed and the agent would
+         never find its device. driver.ps1 checks the same before it adds the driver. -->
+    <Property Id="SYSTEMSTARTOPTIONS">
+      <RegistrySearch Root="HKLM" Key="SYSTEM\CurrentControlSet\Control" Name="SystemStartOptions" Type="raw" Bitness="always64" />
+    </Property>
+    <Launch Condition="Installed OR (SYSTEMSTARTOPTIONS ~&gt;&lt; &quot;TESTSIGNING&quot;)"
+            Message="The VirtualCUBE Guest Tools driver is test-signed, and Windows loads it only with test signing on, which Secure Boot prevents. Shut Windows down, turn Secure Boot off in the machine's settings in VirtualCUBE (Firmware and security), start it, run &quot;bcdedit /set testsigning on&quot; as Administrator, restart Windows and run this installer again." />
+<?endif?>
 
     <StandardDirectory Id="ProgramFiles6432Folder">
       <Directory Id="INSTALLFOLDER" Name="VirtualCUBE">
@@ -30,6 +45,7 @@
         <!-- Wait for the service to stop, so that its files are free to replace on an upgrade. -->
         <ServiceControl Id="CubeAgentControl" Name="CubeAgent" Start="install" Stop="both" Remove="uninstall" Wait="yes" />
       </Component>
+      <Component><File Id="DriverScript" Source="$(sys.SOURCEFILEDIR)driver.ps1" /></Component>
     </ComponentGroup>
 
     <ComponentGroup Id="Driver" Directory="DRIVERFOLDER">
@@ -43,16 +59,14 @@
       <ComponentGroupRef Id="Driver" />
     </Feature>
 
-    <!-- The driver goes into the driver store, and onto the device if it is present. The
-         agent waits for the device, so the order of the two does not matter. -->
-    <SetProperty Id="InstallDriver" Value="&quot;[System64Folder]pnputil.exe&quot; /add-driver &quot;[DRIVERFOLDER]cubepci.inf&quot; /install" Before="InstallDriver" Sequence="execute" />
-    <CustomAction Id="InstallDriver" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="ignore" />
-    <!-- pnputil /delete-driver takes the driver store's name of the package (oemNN.inf), not
-         cubepci.inf: PowerShell finds it. The command, base64 of UTF-16LE (so that MSI does not
-         read its braces), is:
-           Get-WindowsDriver -Online | Where-Object { $_.OriginalFileName -like "*\cubepci.inf" } |
-             ForEach-Object { & "$env:SystemRoot\System32\pnputil.exe" /delete-driver $_.Driver /uninstall /force } -->
-    <SetProperty Id="RemoveDriver" Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand RwBlAHQALQBXAGkAbgBkAG8AdwBzAEQAcgBpAHYAZQByACAALQBPAG4AbABpAG4AZQAgAHwAIABXAGgAZQByAGUALQBPAGIAagBlAGMAdAAgAHsAIAAkAF8ALgBPAHIAaQBnAGkAbgBhAGwARgBpAGwAZQBOAGEAbQBlACAALQBsAGkAawBlACAAIgAqAFwAYwB1AGIAZQBwAGMAaQAuAGkAbgBmACIAIAB9ACAAfAAgAEYAbwByAEUAYQBjAGgALQBPAGIAagBlAGMAdAAgAHsAIAAmACAAIgAkAGUAbgB2ADoAUwB5AHMAdABlAG0AUgBvAG8AdABcAFMAeQBzAHQAZQBtADMAMgBcAHAAbgBwAHUAdABpAGwALgBlAHgAZQAiACAALwBkAGUAbABlAHQAZQAtAGQAcgBpAHYAZQByACAAJABfAC4ARAByAGkAdgBlAHIAIAAvAHUAbgBpAG4AcwB0AGEAbABsACAALwBmAG8AcgBjAGUAIAB9AA==" Before="RemoveDriver" Sequence="execute" />
+    <!-- driver.ps1 (beside the driver folder) trusts the build's certificate and puts the driver
+         into the driver store, and onto the device if it is present; a failure rolls the install
+         back, with its reason in the MSI log. The agent waits for the device, so the order of
+         the two does not matter. On removal it takes the driver and the certificate out again,
+         before the files go. -->
+    <SetProperty Id="InstallDriver" Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]driver.ps1&quot; Install" Before="InstallDriver" Sequence="execute" />
+    <CustomAction Id="InstallDriver" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="check" />
+    <SetProperty Id="RemoveDriver" Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]driver.ps1&quot; Remove" Before="RemoveDriver" Sequence="execute" />
     <CustomAction Id="RemoveDriver" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="ignore" />
 
     <InstallExecuteSequence>

@@ -14,11 +14,13 @@ mkdir -p "$root/linux" "$root/windows"
 cp "$staging"/linux/cube-agent-* "$root/linux/"
 cp "$repo"/guest/linux/{install.sh,cube-agent.service,cube-agent-session.desktop,modules-load.conf,modprobe.conf} "$root/linux/"
 cp -r "$staging"/windows/. "$root/windows/"
-cp "$repo/guest/windows/installer/install.ps1" "$root/windows/"
+cp "$repo"/guest/windows/installer/{install.ps1,driver.ps1} "$root/windows/"
 cat > "$root/README.txt" <<'TXT'
 VirtualCUBE Guest Tools
 
 Windows: run windows\VirtualCUBE-GuestTools-x64.msi (or windows\install.ps1 as Administrator).
+         Its driver is test-signed for now: turn Secure Boot off in the machine's settings,
+         run "bcdedit /set testsigning on" as Administrator and restart Windows first.
 Linux:   sudo sh /path/to/this/cd/linux/install.sh
 
 The guest agent connects the machine to VirtualCUBE through the CUBE device: clipboard,

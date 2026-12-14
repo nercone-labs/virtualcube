@@ -23,14 +23,15 @@ When a host has several QEMU builds (the distribution's and Homebrew's, say), Vi
 
 ## Installing a release
 
-Each [release](https://github.com/nercone-labs/virtualcube/releases) has an archive per architecture (`virtualcube-VERSION-x86_64-linux.tar.xz` and `virtualcube-VERSION-aarch64-linux.tar.xz`) and the guest tools CD (`cube-guest-tools.iso`).
+Each [release](https://github.com/nercone-labs/virtualcube/releases) has an archive per architecture (`virtualcube-VERSION-x86_64-linux.tar.xz` and `virtualcube-VERSION-aarch64-linux.tar.xz`), which holds the guest tools CD (`cube-guest-tools.iso`) too; the CD is also attached on its own.
 
 ```sh
 tar xf virtualcube-*-x86_64-linux.tar.xz
 cd virtualcube-*/
-# Put cube-guest-tools.iso from the same release here, then:
 sudo sh install.sh
 ```
+
+Archives of 0.1.0 and earlier lack the CD: put `cube-guest-tools.iso` from the same release beside `install.sh` before running it, or later into `/usr/local/share/virtualcube/`.
 
 This installs into `/usr/local`:
 

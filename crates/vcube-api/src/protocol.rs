@@ -275,6 +275,8 @@ pub struct CreateParams {
     pub copy_disk: bool,
     /// An installer CD.
     pub iso: Option<PathBuf>,
+    /// Secure Boot on or off, in place of the default for `os` (UEFI machines only).
+    pub secure_boot: Option<bool>,
     /// Start it when it has been made.
     pub start: bool,
     /// A whole configuration to start from, instead of the defaults for `os` (its ID is

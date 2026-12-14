@@ -21,9 +21,9 @@ What sets it apart is the **CUBE device**: a PCIe device that VirtualCUBE implem
 ## Quick start
 
 1. Install QEMU 10.1 or later from your distribution.
-2. Download `virtualcube-VERSION-ARCH-linux.tar.xz` and `cube-guest-tools.iso` from the [latest release](https://github.com/nercone-labs/virtualcube/releases/latest), unpack the archive, put the ISO in the unpacked folder, and run `sudo sh install.sh`.
+2. Download `virtualcube-VERSION-ARCH-linux.tar.xz` from the [latest release](https://github.com/nercone-labs/virtualcube/releases/latest), unpack it, and run `sudo sh install.sh`.
 3. Start **VirtualCUBE** from your application menu. **Host Setup** shows what your computer can do and installs what it lacks.
-4. Press **Ctrl+N**, choose an installer ISO, and create the machine. Once the guest is installed, install the guest tools from the CD that VirtualCUBE attaches.
+4. Press **Ctrl+N**, choose an installer ISO, and create the machine. Once the guest is installed, install the guest tools from the CD that VirtualCUBE attaches (Windows guests need Secure Boot off and test signing on first: see [guest tools](docs/guest-tools.md#test-signing)).
 
 Or on the command line:
 

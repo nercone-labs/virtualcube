@@ -54,8 +54,8 @@ jobs:
       - name: Test-sign the driver
         shell: pwsh
         run: |
-          # A throwaway certificate: guests install it only with test signing on. Release
-          # builds are attestation-signed by Microsoft instead (docs/guest-tools.md).
+          # A throwaway certificate: the installer trusts it, and Windows loads the driver only
+          # with test signing on (docs/guest-tools.md), until it is attestation-signed.
           $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=VirtualCUBE Test" -CertStoreLocation Cert:\CurrentUser\My
           $kit = @(Get-ChildItem -Recurse guest\windows\driver\packages -Filter signtool.exe | Where-Object { $_.DirectoryName -like '*\x64' }) +
                  @(Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\signtool.exe" -ErrorAction SilentlyContinue) |
