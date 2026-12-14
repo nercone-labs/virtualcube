@@ -7,7 +7,7 @@ use crate::input::HostLayout;
 use crate::prefs::Scaling;
 use crate::ui::theme::{self, ThemeChoice};
 use crate::ui::{card, kbd, muted, section_title, segmented, setting_row, stepper, switch};
-use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, prelude::*};
 
 impl Workspace {
     pub(super) fn render_preferences(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -33,11 +33,7 @@ impl Workspace {
             .size_full()
             .overflow_y_scroll()
             .child(
-                div()
-                    .max_w(px(860.))
-                    .p_8()
-                    .flex()
-                    .flex_col()
+                crate::ui::page(860.)
                     .child(div().text_size(theme::text_title()).font_weight(FontWeight::BOLD).child(t("Preferences")))
                     .child(muted(t("How VirtualCUBE looks and behaves. Each machine has its own settings.")))
                     .child(section_title(t("Appearance")))

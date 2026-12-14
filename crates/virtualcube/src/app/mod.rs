@@ -8,6 +8,7 @@
 //! (usage, previews, the clipboard).
 
 mod chrome;
+mod file_picker;
 mod host;
 mod library;
 mod machine;
@@ -182,6 +183,10 @@ pub struct Workspace {
     toasts: Vec<Toast>,
     next_toast: u64,
     pub dialog: Option<Dialog>,
+    /// The file browser, while one is asked for.
+    picker: Option<file_picker::FilePicker>,
+    /// The folder the last chosen file was in.
+    last_pick_dir: Option<PathBuf>,
     host_clipboard: String,
     reading_clipboard: bool,
     pub previews: HashMap<Uuid, Arc<RenderImage>>,
@@ -297,6 +302,8 @@ impl Workspace {
             toasts: Vec::new(),
             next_toast: 0,
             dialog: None,
+            picker: None,
+            last_pick_dir: None,
             host_clipboard: String::new(),
             reading_clipboard: false,
             previews: HashMap::new(),
@@ -787,7 +794,8 @@ impl Workspace {
     // Periodic work.
 
     fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let mut changed = false;
+        // The desktop's appearance may change without GPUI being told.
+        let mut changed = theme::apply(self.prefs.theme, window.appearance());
         for r in self.running.values_mut() {
             r.usage = r.machine.usage();
         }
@@ -1022,7 +1030,7 @@ impl Workspace {
             .on_action(cx.listener(|_, _: &ToggleFullscreen, window, _| window.toggle_fullscreen()))
             .on_action(cx.listener(|this, _: &Quit, _, cx| this.request_quit(cx)))
             .on_action(cx.listener(|this, _: &Dismiss, window, cx| {
-                if this.palette.take().is_none() {
+                if this.picker.take().is_none() && this.palette.take().is_none() {
                     this.dialog = None;
                 }
                 this.focus_route(window, cx);
@@ -1064,7 +1072,7 @@ impl Render for Workspace {
             .child(div().flex().flex_col().flex_1().min_w_0().min_h_0().bg(th.background).child(self.render_route(window, cx)));
         let root = div()
             .id("workspace")
-            .key_context(if self.dialog.is_some() || self.palette.is_some() { "Workspace Modal" } else { "Workspace" })
+            .key_context(if self.dialog.is_some() || self.palette.is_some() || self.picker.is_some() { "Workspace Modal" } else { "Workspace" })
             .track_focus(&self.focus)
             .size_full()
             .relative()
@@ -1073,11 +1081,12 @@ impl Render for Workspace {
             .bg(th.background)
             .text_color(th.text)
             .text_size(theme::text_size())
-            .font_family(theme::FONT)
+            .font_family(theme::font())
             .when(!full_screen, |d| d.child(self.render_title_bar(window, cx)))
             .child(body)
             .child(self.render_toasts(cx))
             .when_some(self.render_dialog(window, cx), |d, e| d.child(e))
+            .when_some(self.render_picker(cx), |d, e| d.child(e))
             .when_some(self.render_palette_overlay(cx), |d, p| d.child(p))
             .children(chrome::resize_handles(window));
         self.register_actions(root, cx)

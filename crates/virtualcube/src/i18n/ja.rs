@@ -1,6 +1,18 @@
 //! Japanese translations, keyed by the English text.
 
 pub static TABLE: &[(&str, &str)] = &[
+    ("Home", "ホーム"),
+    ("Downloads", "ダウンロード"),
+    ("Documents", "ドキュメント"),
+    ("Desktop", "デスクトップ"),
+    ("Computer", "コンピューター"),
+    ("Path", "パス"),
+    ("{path} does not exist.", "{path} は存在しません。"),
+    ("This folder is empty.", "このフォルダーは空です。"),
+    ("The folder cannot be read: {error}", "フォルダーを読み込めません: {error}"),
+    ("Only the first entries are listed. Type a path to go further.", "先頭の項目だけを表示しています。パスを入力して先へ進んでください。"),
+    ("Parent folder", "親フォルダー"),
+    ("Hidden files", "隠しファイル"),
     ("/dev/kvm is usable", "/dev/kvm を使用できます"),
     ("3D graphics for Linux guests.", "Linux ゲストの 3D グラフィックス。"),
     ("3D shown in VirtualCUBE's window.", "VirtualCUBE のウィンドウでの 3D 表示。"),
@@ -290,7 +302,7 @@ pub static TABLE: &[(&str, &str)] = &[
     ("Starting…", "起動しています…"),
     ("Stays the same across starts.", "起動しても変わりません。"),
     ("Storage", "ストレージ"),
-    ("System", "OS"),
+    ("System", "システム"),
     ("Text copied on one side can be pasted on the other.", "片方でコピーしたテキストをもう片方で貼り付けられます。"),
     ("The CD with the agent's installers for Windows and Linux.", "Windows と Linux 用のエージェントのインストーラーが入った CD。"),
     ("The CUBE device and the guest agent (QEMU 10.1).", "CUBE デバイスとゲストエージェント（QEMU 10.1）。"),
@@ -306,7 +318,6 @@ pub static TABLE: &[(&str, &str)] = &[
     ),
     ("The disk could not be created: {error}", "ディスクを作成できませんでした: {error}"),
     ("The fastest disk I/O.", "最速のディスク I/O。"),
-    ("The file chooser could not open: {error}", "ファイル選択を開けませんでした: {error}"),
     (
         "The guest agent has not connected yet. Install it from the VirtualCUBE Guest Tools CD in the guest for a shared clipboard, a screen that follows the window, and clean shutdowns.",
         "ゲストエージェントはまだ接続していません。ゲスト内で VirtualCUBE ゲストツール CD からインストールすると、クリップボード共有、ウィンドウに追従する画面、確実なシャットダウンが使えます。",

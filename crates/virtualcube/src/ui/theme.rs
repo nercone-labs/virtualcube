@@ -5,7 +5,7 @@
 //! popovers; colour is kept for state (running, paused, errors) and the one main action of a
 //! view.
 
-use gpui::{Hsla, Pixels, Rgba, WindowAppearance, px, rgb, rgba};
+use gpui::{Hsla, Pixels, Rgba, SharedString, WindowAppearance, px, rgb, rgba};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub struct Palette {
@@ -129,12 +129,69 @@ pub fn is_dark() -> bool {
     IS_DARK.load(Ordering::Relaxed)
 }
 
+/// Whether the desktop asks for dark, read from the places desktops keep it. The portal
+/// answer GPUI hands over is "light" both when the desktop is light and when it has not said
+/// anything (no portal, or one that does not know), so a light answer is checked against these.
+fn desktop_prefers_dark() -> bool {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+
+    // GTK_THEME=Adwaita:dark, or a theme named dark.
+    if let Ok(theme) = std::env::var("GTK_THEME") {
+        let theme = theme.to_lowercase();
+        if theme.contains(":dark") || theme.ends_with("-dark") {
+            return true;
+        }
+    }
+    // KDE: the window colour of the colour scheme in use.
+    if let Some(dir) = dirs::config_dir()
+        && let Ok(text) = std::fs::read_to_string(dir.join("kdeglobals"))
+        && let Some(dark) = kde_window_is_dark(&text)
+    {
+        return dark;
+    }
+    // GNOME and anything that sets the same key; `gsettings` is asked at most every ten
+    // seconds.
+    static GSETTINGS: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+    let mut cached = GSETTINGS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, dark)) = *cached
+        && at.elapsed() < Duration::from_secs(10)
+    {
+        return dark;
+    }
+    let dark = std::process::Command::new("gsettings")
+        .args(["get", "org.gnome.desktop.interface", "color-scheme"])
+        .stderr(std::process::Stdio::null())
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).contains("prefer-dark"))
+        .unwrap_or(false);
+    *cached = Some((Instant::now(), dark));
+    dark
+}
+
+/// Whether `kdeglobals`' `[Colors:Window]` background is dark.
+fn kde_window_is_dark(text: &str) -> Option<bool> {
+    let mut in_window = false;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            in_window = line == "[Colors:Window]";
+        } else if in_window && let Some(rgb) = line.strip_prefix("BackgroundNormal=") {
+            let v: Vec<f32> = rgb.split(',').filter_map(|n| n.trim().parse().ok()).collect();
+            if let [r, g, b, ..] = v[..] {
+                return Some((0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0 < 0.5);
+            }
+        }
+    }
+    None
+}
+
 /// Picks the palette for `choice` and the window's `appearance`. Returns whether it changed.
 pub fn apply(choice: ThemeChoice, appearance: WindowAppearance) -> bool {
     let dark = match choice {
         ThemeChoice::Dark => true,
         ThemeChoice::Light => false,
-        ThemeChoice::System => matches!(appearance, WindowAppearance::Dark | WindowAppearance::VibrantDark),
+        ThemeChoice::System => matches!(appearance, WindowAppearance::Dark | WindowAppearance::VibrantDark) || desktop_prefers_dark(),
     };
     IS_DARK.swap(dark, Ordering::Relaxed) != dark
 }
@@ -164,4 +221,41 @@ pub fn radius() -> Pixels {
 pub fn radius_large() -> Pixels {
     px(10.)
 }
-pub const FONT: &str = ".SystemUIFont";
+/// The font of the interface: the family the desktop's fontconfig gives for "sans-serif". GPUI's
+/// own ".SystemUIFont" is a font most Linux systems do not have, and what stands in for it then
+/// differs between machines (and often lacks the weights the interface uses).
+pub fn font() -> SharedString {
+    static EN: std::sync::OnceLock<SharedString> = std::sync::OnceLock::new();
+    static JA: std::sync::OnceLock<SharedString> = std::sync::OnceLock::new();
+    let asked = |pattern: &str| {
+        std::process::Command::new("fc-match")
+            .args(["-f", "%{family[0]}", pattern])
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+            .filter(|f| !f.is_empty())
+    };
+    // The Japanese-capable match when the interface is in Japanese, so its glyphs come from
+    // one family instead of a patchwork.
+    let (cell, pattern) = match crate::i18n::current() {
+        crate::i18n::Lang::Japanese => (&JA, "sans-serif:lang=ja"),
+        crate::i18n::Lang::English => (&EN, "sans-serif"),
+    };
+    cell.get_or_init(|| asked(pattern).or_else(|| asked("sans-serif")).map(SharedString::from).unwrap_or_else(|| ".SystemUIFont".into())).clone()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::kde_window_is_dark;
+
+    #[test]
+    fn kde_scheme_darkness() {
+        let dark = "[Colors:Button]\nBackgroundNormal=60,60,60\n[Colors:Window]\nBackgroundNormal=35,38,41\nForegroundNormal=252,252,252\n";
+        let light = "[Colors:Window]\nBackgroundNormal=239,240,241\n";
+        assert_eq!(kde_window_is_dark(dark), Some(true));
+        assert_eq!(kde_window_is_dark(light), Some(false));
+        assert_eq!(kde_window_is_dark("[General]\nName=x\n"), None);
+    }
+}

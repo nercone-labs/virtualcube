@@ -69,7 +69,7 @@ impl Workspace {
             .overflow_y_scroll()
             .bg(th.background)
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| this.drop_paths(paths, window, cx)))
-            .child(div().p_8().max_w(px(1400.)).flex().flex_col().child(header).children(body))
+            .child(crate::ui::page(1400.).child(header).children(body))
             .into_any_element()
     }
 

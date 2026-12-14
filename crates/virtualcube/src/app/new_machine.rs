@@ -152,11 +152,7 @@ impl Workspace {
             .overflow_y_scroll()
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| this.drop_paths(paths, window, cx)))
             .child(
-                div()
-                    .max_w(px(820.))
-                    .p_8()
-                    .flex()
-                    .flex_col()
+                crate::ui::page(820.)
                     .gap_4()
                     .child(
                         div()

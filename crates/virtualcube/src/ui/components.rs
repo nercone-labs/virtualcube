@@ -189,7 +189,7 @@ impl Render for Tooltip {
                 .border_1()
                 .border_color(th.border_strong)
                 .shadow_md()
-                .font_family(theme::FONT)
+                .font_family(theme::font())
                 .text_size(theme::text_small())
                 .text_color(th.text)
                 .child(self.text.clone())
@@ -347,6 +347,12 @@ pub fn badge(text: impl Into<SharedString>, color: Hsla) -> impl IntoElement {
         .child(text.into())
 }
 
+/// The content of a page: a column centred in the view, never wider than `max` pixels, with
+/// room around it.
+pub fn page(max: f32) -> Div {
+    div().w_full().max_w(px(max)).mx_auto().px_8().py_8().flex().flex_col()
+}
+
 /// A raised group of content.
 pub fn card() -> Div {
     let th = p();
@@ -364,8 +370,10 @@ pub fn setting_row(title: impl Into<SharedString>, description: impl Into<Shared
     let description: SharedString = description.into();
     div()
         .flex()
+        .flex_wrap()
         .items_center()
-        .gap_6()
+        .gap_x_6()
+        .gap_y_2()
         .px_4()
         .py_3()
         .border_b_1()
@@ -375,7 +383,7 @@ pub fn setting_row(title: impl Into<SharedString>, description: impl Into<Shared
                 .flex()
                 .flex_col()
                 .flex_1()
-                .min_w_0()
+                .min_w(px(260.))
                 .gap(px(2.))
                 .child(div().text_size(theme::text_size()).font_weight(FontWeight::MEDIUM).child(title.into()))
                 .when(!description.is_empty(), |d| d.child(div().text_size(theme::text_small()).text_color(th.text_muted).child(description))),

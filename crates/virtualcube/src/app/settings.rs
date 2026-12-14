@@ -149,14 +149,7 @@ impl Workspace {
             .flex_1()
             .min_h_0()
             .child(nav)
-            .child(
-                div()
-                    .id(SharedString::from(format!("settings-{id}")))
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_y_scroll()
-                    .child(div().max_w(px(860.)).px_8().py_6().flex().flex_col().children(content)),
-            )
+            .child(div().id(SharedString::from(format!("settings-{id}"))).flex_1().min_w_0().overflow_y_scroll().child(crate::ui::page(860.).children(content)))
             .into_any_element()
     }
 
@@ -931,32 +924,6 @@ impl Workspace {
             out.push(address.to_owned());
         }
         out
-    }
-
-    /// Asks for a file, then calls `then` with it.
-    pub(super) fn pick_file(
-        &mut self,
-        prompt: &'static str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-        then: impl FnOnce(&mut Self, PathBuf, &mut Context<Self>) + 'static,
-    ) {
-        let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(prompt.into()) });
-        cx.spawn_in(window, async move |this, cx| match rx.await {
-            Ok(Ok(Some(paths))) => {
-                if let Some(path) = paths.into_iter().next() {
-                    let _ = this.update(cx, |this, cx| then(this, path, cx));
-                }
-            }
-            Ok(Err(e)) => {
-                let _ = this.update(cx, |this, cx| {
-                    this.notify(tf("The file chooser could not open: {error}", &[("error", &e)]), Severity::Error);
-                    cx.notify();
-                });
-            }
-            _ => {}
-        })
-        .detach();
     }
 
     /// Creates a new qcow2 disk in the machine's folder and attaches it.

@@ -240,7 +240,7 @@ impl Workspace {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .child(div().max_w(px(980.)).p_8().flex().flex_col().children(rows))
+            .child(crate::ui::page(980.).children(rows))
             .into_any_element()
     }
 

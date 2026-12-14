@@ -166,12 +166,20 @@ impl Workspace {
             .bg(th.panel)
             .border_b_1()
             .border_color(th.border)
-            .child(left)
-            .child(drag("title-drag-left"))
+            // Two halves of the same width, so the search sits in the middle of the bar.
+            .child(div().flex().flex_1().min_w_0().items_center().gap_2().child(left).child(drag("title-drag-left")))
             .child(search)
-            .child(drag("title-drag-right"))
-            .child(right)
-            .when(decorated, |d| d.child(self.window_controls(window, cx)))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .gap_2()
+                    .child(drag("title-drag-right"))
+                    .child(right)
+                    .when(decorated, |d| d.child(self.window_controls(window, cx))),
+            )
     }
 
     /// Minimise, maximise (or restore) and close.

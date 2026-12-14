@@ -151,6 +151,6 @@ impl Workspace {
                 );
             }
         }
-        div().id("host").size_full().overflow_y_scroll().child(div().max_w(px(900.)).p_8().flex().flex_col().child(header).children(rows)).into_any_element()
+        div().id("host").size_full().overflow_y_scroll().child(crate::ui::page(900.).child(header).children(rows)).into_any_element()
     }
 }
