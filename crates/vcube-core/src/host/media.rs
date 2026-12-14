@@ -49,8 +49,8 @@ fn driver_rank(driver: &str) -> u8 {
     }
 }
 
-/// Of `nodes`, the one to render with: those that `usable` accepts, by [`driver_rank`],
-/// then by path.
+/// Of `nodes`, the one to render with: those that `usable` accepts, by their driver's
+/// preference (`driver_rank`), then by path.
 pub fn choose_render_node<'a>(nodes: &'a [RenderNode], usable: &dyn Fn(&Path) -> bool) -> Option<&'a RenderNode> {
     nodes.iter().filter(|n| usable(&n.path)).min_by(|a, b| (driver_rank(&a.driver), &a.path).cmp(&(driver_rank(&b.driver), &b.path)))
 }
