@@ -1062,7 +1062,7 @@ dependencies = [
 
 [[package]]
 name = "cube-agent"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "cube-protocol",
  "env_logger",
@@ -1075,7 +1075,7 @@ dependencies = [
 
 [[package]]
 name = "cube-protocol"
-version = "0.0.3"
+version = "0.0.4"
 
 [[package]]
 name = "data-url"
@@ -5409,7 +5409,7 @@ dependencies = [
 
 [[package]]
 name = "vcube-core"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "cube-protocol",
  "dirs 7.0.0",
@@ -5423,7 +5423,7 @@ dependencies = [
 
 [[package]]
 name = "vcube-helper"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "libc",
  "vcube-core",
@@ -5431,7 +5431,7 @@ dependencies = [
 
 [[package]]
 name = "vcube-vmm"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "crossbeam-channel",
  "cube-protocol",
@@ -5447,7 +5447,7 @@ dependencies = [
 
 [[package]]
 name = "vcube-xr"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "ash",
  "log",
@@ -5464,7 +5464,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "virtualcube"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "crossbeam-channel",
  "cube-protocol",
