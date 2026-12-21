@@ -23,8 +23,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # What the tests, and the release's build of the binaries, use: built once for every
+  # platform they run on (nercone-dev/workflows, docs/build.md). The release profile only
+  # in a run for a release.
+  build:
+    name: Build
+    uses: nercone-dev/workflows/.github/workflows/build.yml@main
+    with:
+      platforms: linux-x86_64 windows-x86_64
+      experimental-platforms: linux-aarch64
+      build-rust: true
+      rust-profiles: ${{ (github.ref_type == 'tag' || github.event_name == 'release') && 'dev release' || 'dev' }}
+      rust-docs: true
+
   test:
     name: Test
+    needs: build
     # security-events: write is for test-codeql, which uploads to code scanning.
     permissions:
       contents: read
