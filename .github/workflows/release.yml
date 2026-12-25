@@ -1,11 +1,12 @@
 name: Release
 
-# Runs for a vX.Y.Z tag that is pushed or a release that is published: the tests of
-# test.yml, then nercone-dev/workflows' release, which writes the version into Cargo.toml,
-# builds the engine, the command line and the helper for Linux and attaches their archives
-# to the GitHub release; then the window (Qt and Kirigami, built in Fedora, which has KF6)
-# is added to those archives, and the guest tools (the Windows MSI and the guest tools CD),
-# which the shared workflow does not build, are attached to the same release.
+# Runs for a vX.Y.Z tag that is pushed or a release that is published: the Build, which writes
+# the version into Cargo.toml and builds the engine, the command line and the helper for Linux,
+# the tests of test.yml, then nercone-dev/workflows' release, which commits the version and
+# attaches their archives to the GitHub release; then the window (Qt and Kirigami, built in
+# Fedora, which has KF6) is added to those archives, and the guest tools (the Windows MSI and
+# the guest tools CD), which the shared workflow does not build, are attached to the same
+# release.
 
 on:
   push:
@@ -21,23 +22,29 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Before the tests: a run that another run handles (the push of a tag whose
-  # release is published) or a prerelease skips the tests and the release.
-  plan:
-    name: Plan
-    runs-on: ubuntu-latest
-    outputs:
-      skip: ${{ steps.release.outputs.skip }}
-      tag: ${{ steps.release.outputs.tag }}
-      version: ${{ steps.release.outputs.version }}
-    steps:
-      - id: release
-        uses: nercone-dev/workflows/actions/release@main
+  # Everything this run tests and releases, with the version of the tag written into it
+  # (nercone-dev/workflows, docs/build.md). Its output skip is "true" when another run handles
+  # the release (the push of a tag whose release is published), or it is a prerelease.
+  build:
+    name: Build
+    uses: nercone-dev/workflows/.github/workflows/build.yml@main
+    with:
+      version-files: Cargo.toml
+      platforms: x86_64-linux aarch64-linux x86_64-windows
+      release-platforms: x86_64-linux aarch64-linux
+      build-rust: true
+      rust-build-args: --release --all-features -p vcubed -p vcube-cli -p vcube-helper -p cube-agent
+      rust-artifacts: >-
+        target/release/vcubed
+        target/release/vcube
+        target/release/vcube-helper
+        target/release/cube-agent
+      build-rust-docs: true
 
   test:
     name: Test
-    needs: plan
-    if: needs.plan.outputs.skip != 'true'
+    needs: build
+    if: needs.build.outputs.skip != 'true'
     # What test.yml's test job asks for (security-events: write is for CodeQL).
     permissions:
       contents: read
@@ -46,21 +53,12 @@ jobs:
 
   release:
     name: Release
-    needs: test
+    needs: [build, test]
     permissions:
       contents: write
     uses: nercone-dev/workflows/.github/workflows/release.yml@main
     with:
-      platforms: linux-x86_64 linux-aarch64
       version: true
-      version-files: Cargo.toml
-      build-rust: true
-      rust-build-args: -p vcubed -p vcube-cli -p vcube-helper -p cube-agent
-      rust-artifacts: >-
-        target/release/vcubed
-        target/release/vcube
-        target/release/vcube-helper
-        target/release/cube-agent
       package: true
       package-layout: |
         bin/ rust/vcube
@@ -80,7 +78,7 @@ jobs:
   # added to the archives the shared workflow attached, as bin/virtualcube.
   gui:
     name: Window (${{ matrix.arch }})
-    needs: [plan, release]
+    needs: [build, release]
     runs-on: ${{ matrix.runner }}
     container: fedora:latest
     strategy:
@@ -98,7 +96,7 @@ jobs:
           kf6-kirigami-devel
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.plan.outputs.tag }}
+          ref: ${{ needs.build.outputs.tag }}
       - name: Build
         run: |
           cmake -S gui -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -114,14 +112,14 @@ jobs:
   # install.sh installs the CD where the engine looks for it.
   gui-package:
     name: Add the window and the guest tools CD to the archives
-    needs: [plan, gui, guest-tools]
+    needs: [build, gui, guest-tools]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.plan.outputs.tag }}
+          ref: ${{ needs.build.outputs.tag }}
       - uses: actions/download-artifact@v8
         with:
           pattern: gui-*
@@ -130,14 +128,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ needs.plan.outputs.tag }}
+          TAG: ${{ needs.build.outputs.tag }}
         run: .github/scripts/add-gui-to-archives.sh "$TAG" artifacts
 
   # The guest agent for Linux guests: static (musl), so one binary runs on every
   # distribution, old or new.
   linux-guest:
     name: Linux guest agent (${{ matrix.arch }})
-    needs: [plan, release]
+    needs: [build, release]
     runs-on: ${{ matrix.runner }}
     strategy:
       matrix:
@@ -149,7 +147,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.plan.outputs.tag }}
+          ref: ${{ needs.build.outputs.tag }}
       - run: |
           sudo apt-get update -q && sudo apt-get install -y musl-tools
           rustup target add ${{ matrix.arch }}-unknown-linux-musl
@@ -163,25 +161,27 @@ jobs:
 
   windows-guest:
     name: Windows guest tools
-    needs: [plan, release]
+    needs: [build, release]
     uses: ./.github/workflows/windows-guest.yml
     with:
-      version: ${{ needs.plan.outputs.version }}
-      ref: ${{ needs.plan.outputs.tag }}
+      version: ${{ needs.build.outputs.version }}
+      ref: ${{ needs.build.outputs.tag }}
 
   # The guest tools CD, which VirtualCUBE attaches to its machines, and the MSI on its own.
   guest-tools:
     name: Guest tools CD
-    needs: [plan, linux-guest, windows-guest]
+    needs: [build, linux-guest, windows-guest]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.plan.outputs.tag }}
+          ref: ${{ needs.build.outputs.tag }}
       - uses: actions/download-artifact@v8
         with:
+          # The run has other, large artifacts: the builds the tests unpack.
+          pattern: "*-guest-*"
           path: artifacts
       - name: Assemble
         run: |
@@ -196,5 +196,5 @@ jobs:
       - name: Attach to the release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.plan.outputs.tag }}
+          TAG: ${{ needs.build.outputs.tag }}
         run: gh release upload "$TAG" cube-guest-tools.iso VirtualCUBE-GuestTools-x64.msi guest-tools.sha256 --clobber
