@@ -321,11 +321,44 @@ mod tests {
     use std::vec::Vec;
 
     #[repr(C, align(64))]
-    struct Mem([u8; RING_HEADER_SIZE + 4096]);
+    struct Block([u8; RING_HEADER_SIZE + 4096]);
 
-    fn ring() -> (Box<Mem>, Producer, Consumer) {
-        let mut mem = Box::new(Mem([0; RING_HEADER_SIZE + 4096]));
-        let base = NonNull::new(mem.0.as_mut_ptr()).unwrap();
+    /// The memory both handles map. It is reached through the one raw pointer only: a
+    /// reference to it would invalidate the pointers the handles hold, which Miri reports.
+    struct Mem(NonNull<Block>);
+
+    impl Mem {
+        fn new() -> Self {
+            Self(NonNull::new(Box::into_raw(Box::new(Block([0; RING_HEADER_SIZE + 4096])))).unwrap())
+        }
+
+        fn base(&self) -> NonNull<u8> {
+            self.0.cast()
+        }
+
+        fn put(&self, offset: usize, value: u32) {
+            assert!(offset + 4 <= size_of::<Block>());
+            // SAFETY: inside the block, as just checked.
+            unsafe { self.base().as_ptr().add(offset).cast::<[u8; 4]>().write(value.to_le_bytes()) };
+        }
+
+        fn get(&self, offset: usize) -> u32 {
+            assert!(offset + 4 <= size_of::<Block>());
+            // SAFETY: inside the block, as just checked.
+            u32::from_le_bytes(unsafe { self.base().as_ptr().add(offset).cast::<[u8; 4]>().read() })
+        }
+    }
+
+    impl Drop for Mem {
+        fn drop(&mut self) {
+            // SAFETY: the pointer came from `Box::into_raw`, and the tests use no handle after.
+            drop(unsafe { Box::from_raw(self.0.as_ptr()) });
+        }
+    }
+
+    fn ring() -> (Mem, Producer, Consumer) {
+        let mem = Mem::new();
+        let base = mem.base();
         unsafe {
             reset(base);
             (mem, Producer::new(base, 4096), Consumer::new(base, 4096))
@@ -338,7 +371,7 @@ mod tests {
         let mut buf = vec![0u8; 4096];
         assert_eq!(c.pop(&mut buf), Ok(None));
         // Many records of odd sizes wrap the ring many times.
-        for round in 0..2000u32 {
+        for round in 0..if cfg!(miri) { 100u32 } else { 2000 } {
             let len = (round * 37) % 900 + 1;
             let payload: Vec<u8> = (0..len).map(|i| (i ^ round) as u8).collect();
             p.push(&payload).unwrap();
@@ -375,58 +408,50 @@ mod tests {
 
     #[test]
     fn corrupt_counters_are_detected() {
-        let (mut mem, _p, mut c) = ring();
-        mem.0[HEAD..HEAD + 4].copy_from_slice(&9000u32.to_le_bytes());
+        let (mem, _p, mut c) = ring();
+        mem.put(HEAD, 9000);
         let mut buf = [0u8; 16];
         assert_eq!(c.pop(&mut buf), Err(RingError::Corrupt));
-    }
-
-    fn put(mem: &mut Mem, offset: usize, value: u32) {
-        mem.0[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
-    }
-
-    fn get(mem: &Mem, offset: usize) -> u32 {
-        u32::from_le_bytes(mem.0[offset..offset + 4].try_into().unwrap())
     }
 
     /// The peer writes whatever it likes into the counters and the data: neither side reads
     /// outside the ring, and each keeps its own counter.
     #[test]
     fn malicious_peer_scribbles_counters() {
-        let (mut mem, mut p, mut c) = ring();
-        let base = NonNull::new(mem.0.as_mut_ptr()).unwrap();
+        let (mem, mut p, mut c) = ring();
+        let base = mem.base();
         let mut buf = vec![0u8; 4096];
         p.push(b"hello").unwrap();
         // The consumer claims to have read more than was written: the producer refuses.
-        put(&mut mem, TAIL, 4000);
+        mem.put(TAIL, 4000);
         assert_eq!(p.push(b"x"), Err(RingError::Corrupt));
         assert_eq!(p.free(), Err(RingError::Corrupt));
         // Its own counter, rewritten by the consumer, is not taken for true.
-        put(&mut mem, TAIL, 0);
-        put(&mut mem, HEAD, 1234);
+        mem.put(TAIL, 0);
+        mem.put(HEAD, 1234);
         assert_eq!(p.free(), Ok(4096 - 16));
         p.push(b"world").unwrap();
-        assert_eq!(get(&mem, HEAD), 32);
+        assert_eq!(mem.get(HEAD), 32);
         assert_eq!(c.pop(&mut buf), Ok(Some(5)));
         assert_eq!(&buf[..5], b"hello");
         // The producer claims a record longer than the ring, or longer than what it wrote.
         let mut c2 = unsafe { Consumer::new(base, 4096) };
-        assert_eq!(get(&mem, TAIL), 16);
-        put(&mut mem, 256 + 16, 100_000);
+        assert_eq!(mem.get(TAIL), 16);
+        mem.put(256 + 16, 100_000);
         assert_eq!(c2.pop(&mut buf), Err(RingError::Corrupt));
-        put(&mut mem, 256 + 16, 9);
+        mem.put(256 + 16, 9);
         assert_eq!(c2.pop(&mut buf), Err(RingError::Corrupt));
-        put(&mut mem, 256 + 16, 5);
+        mem.put(256 + 16, 5);
         assert_eq!(c2.pop(&mut buf), Ok(Some(5)));
         assert_eq!(&buf[..5], b"world");
         // A consumer whose tail is rewritten keeps its own.
-        put(&mut mem, TAIL, 7);
+        mem.put(TAIL, 7);
         assert_eq!(c2.pop(&mut buf), Ok(None));
         assert!(c2.is_empty().unwrap());
         // Every value in every counter: errors, never a panic or a read out of bounds.
         for v in [1u32, 7, 8, 4095, 4096, 4097, u32::MAX, u32::MAX - 7, 0x8000_0000] {
             for offset in [HEAD, TAIL, WAKE] {
-                put(&mut mem, offset, v);
+                mem.put(offset, v);
                 let _ = c2.pop(&mut buf);
                 let _ = c2.arm_wake();
                 let _ = p.push(&[1u8; 300]);
@@ -437,8 +462,8 @@ mod tests {
 
     #[test]
     fn handles_follow_a_reset() {
-        let (mut mem, mut p, mut c) = ring();
-        let base = NonNull::new(mem.0.as_mut_ptr()).unwrap();
+        let (mem, mut p, mut c) = ring();
+        let base = mem.base();
         let mut buf = vec![0u8; 4096];
         for _ in 0..10 {
             p.push(&[3u8; 100]).unwrap();
@@ -450,10 +475,10 @@ mod tests {
         assert_eq!(c.pop(&mut buf), Ok(None));
         assert_eq!(p.free(), Ok(4096));
         p.push(b"after").unwrap();
-        assert_eq!(get(&mem, HEAD), 16);
+        assert_eq!(mem.get(HEAD), 16);
         assert_eq!(c.pop(&mut buf), Ok(Some(5)));
         assert_eq!(&buf[..5], b"after");
-        assert_eq!(get(&mem, TAIL), 16);
+        assert_eq!(mem.get(TAIL), 16);
     }
 
     #[test]
@@ -464,9 +489,11 @@ mod tests {
 
     #[test]
     fn threads() {
+        // Miri interprets every access; this many still wrap the ring.
+        const RECORDS: u32 = if cfg!(miri) { 1_000 } else { 100_000 };
         let (mem, mut p, mut c) = ring();
         let producer = std::thread::spawn(move || {
-            for i in 0u32..100_000 {
+            for i in 0u32..RECORDS {
                 let bytes = i.to_le_bytes();
                 loop {
                     match p.push(&bytes[..(i % 4 + 1) as usize]) {
@@ -479,7 +506,7 @@ mod tests {
         });
         let mut buf = [0u8; 8];
         let mut i = 0u32;
-        while i < 100_000 {
+        while i < RECORDS {
             if let Some(n) = c.pop(&mut buf).unwrap() {
                 assert_eq!(n, (i % 4 + 1) as usize);
                 assert_eq!(buf[..n], i.to_le_bytes()[..n]);
