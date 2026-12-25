@@ -40,7 +40,7 @@ dirs = "7"
 clap = { version = "4", features = ["derive", "wrap_help"] }
 clap_complete = "4"
 png = "0.18"
-base64 = "0.22"
+base64 = "0.23"
 windows = "0.101"
 # OpenXR and Vulkan, both loaded at run time, so VirtualCUBE starts on hosts without them.
 openxr = { version = "0.23", default-features = false, features = ["loaded"] }
