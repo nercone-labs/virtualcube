@@ -57,6 +57,13 @@ jobs:
       experimental-platforms: aarch64-linux
       test-rust: true
       test-rust-deny: true
+      test-rust-features: true
+      rust-feature-sets: |
+        --no-default-features
+        --no-default-features --features cube-protocol/alloc
+      # The shared-memory ring between the guest and the host.
+      test-rust-miri: true
+      rust-miri-args: -p cube-protocol --locked
       test-osv: true
       # Instead of GitHub's default setup, which cannot leave out tests.
       test-codeql: true
